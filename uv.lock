@@ -5,6 +5,7 @@ requires-python = "==3.12.*"
 [manifest]
 members = [
     "p3-drums",
+    "p4-retelling",
     "rsi-kit",
     "rsi-workspace",
 ]
@@ -537,6 +538,17 @@ requires-dist = [
     { name = "rsi-kit", editable = "rsi_kit" },
     { name = "torch", specifier = ">=2.5" },
 ]
+
+[[package]]
+name = "p4-retelling"
+version = "0.1.0"
+source = { editable = "p4_retelling" }
+dependencies = [
+    { name = "rsi-kit" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "rsi-kit", editable = "rsi_kit" }]
 
 [[package]]
 name = "packaging"
