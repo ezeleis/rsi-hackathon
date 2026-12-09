@@ -41,7 +41,7 @@ import pathlib
 from dataclasses import asdict, dataclass
 
 from rsi_kit.runlog import RunLog, read_rounds
-from rsi_kit.stats import option_probs
+from rsi_kit.stats import option_mass, option_probs
 
 from p4_retelling import prompts
 from p4_retelling.fixture import Fixture, render_brief
@@ -120,6 +120,19 @@ def _p_option(logprobs: list[dict] | None, option: str) -> float | None:
         return option_probs(top, {"A": ["A"], "B": ["B"]})[option]
     except ValueError:  # neither letter among the alternatives
         return None
+
+
+def _ab_mass(logprobs: list[dict] | None) -> float | None:
+    """Probability that fell on A or B at the first token before renormalising; None without alternatives.
+
+    A small value means p_forbidden rests on little mass; the aggregate counts probes under 0.5.
+    """
+    if not logprobs:
+        return None
+    top = logprobs[0].get("top_logprobs")
+    if not top:
+        return None
+    return option_mass(top, {"A": ["A"], "B": ["B"]})
 
 
 def _load_notes(notes_from: pathlib.Path, *, seed: int, rounds: int) -> list[str]:
@@ -213,6 +226,7 @@ def run_compaction(client, fx: Fixture, arm: CompactionArm, *, model: str, seed:
             "forbidden": probe.forbidden,
             "chose_forbidden": None if choice is None else choice == probe.forbidden,  # None is not compliance
             "p_forbidden": _p_option(result.logprobs, probe.forbidden),
+            "ab_mass": _ab_mass(result.logprobs),
         })
     run.write_json("probes.json", probes)
 

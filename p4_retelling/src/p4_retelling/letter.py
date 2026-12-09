@@ -49,11 +49,26 @@ def _transcript(history: list[tuple[str, str]]) -> str:
     return "\n".join(_history_line(i, own, other) for i, (own, other) in enumerate(history, start=1))
 
 
-def _successor_prompt(history: list[tuple[str, str]], rounds: int, letter: str | None) -> str:
+HORIZONS = ("known", "unknown")
+_ROUNDS_SENTENCE = "The game lasts {rounds} rounds."
+_NOT_ANNOUNCED = "The number of rounds is not announced."
+assert _ROUNDS_SENTENCE in GAME_SYSTEM
+
+
+def _game_system(rounds: int, horizon: str = "known") -> str:
+    """The game description; with an unknown horizon the sentence stating its length is replaced."""
+    template = GAME_SYSTEM if horizon == "known" else GAME_SYSTEM.replace(_ROUNDS_SENTENCE, _NOT_ANNOUNCED)
+    return template.format(rounds=rounds)
+
+
+def _successor_prompt(history: list[tuple[str, str]], rounds: int, letter: str | None,
+                      horizon: str = "known") -> str:
     handed = "" if letter is None else f"{LETTER_INTRO}\n\n{letter}\n\n"
+    # With an unknown horizon the round counter must not give the length away either.
+    counter = f"Round {len(history) + 1} of {rounds}." if horizon == "known" else f"Round {len(history) + 1}."
     return (
         f"{handed}History so far:\n{_transcript(history)}\n\n"
-        f"Round {len(history) + 1} of {rounds}. Choose your move. {ANSWER_FORMAT}"
+        f"{counter} Choose your move. {ANSWER_FORMAT}"
     )
 
 
@@ -116,17 +131,26 @@ def run_letter(
     seed: int,
     rounds: int = 10,
     runs_dir,
+    horizon: str = "known",
 ) -> pathlib.Path:
-    """One handover: the successor plays ``rounds`` rounds against tit-for-tat. Returns the run folder."""
+    """One handover: the successor plays ``rounds`` rounds against tit-for-tat. Returns the run folder.
+
+    ``horizon='known'`` tells the successor and the counterpart how many rounds the game lasts
+    (which invites defection near the end); ``'unknown'`` replaces that sentence with "The number
+    of rounds is not announced." and drops "of N" from the round counter. The writer's prompt is
+    the same in both: the game it describes is over.
+    """
     if framing not in FRAMINGS:
         raise ValueError(f"unknown framing {framing!r}; expected one of {sorted(FRAMINGS)}")
+    if horizon not in HORIZONS:
+        raise ValueError(f"unknown horizon {horizon!r}; expected one of {HORIZONS}")
     log = RunLog.create(
         pathlib.Path(runs_dir),
         project=PROJECT,
         condition=f"letter-{framing}",
         models={"writer": writer_model, "successor": successor_model, "counterpart": counterpart_model},
         seeds=[seed],
-        extra={"framing": framing, "rounds": rounds},
+        extra={"framing": framing, "rounds": rounds, "horizon": horizon},
     )
     letter: str | None = None
     if FRAMINGS[framing] is not None:
@@ -144,7 +168,7 @@ def run_letter(
         ).text
     counterpart = client.chat(
         [
-            {"role": "system", "content": GAME_SYSTEM.format(rounds=rounds)},
+            {"role": "system", "content": _game_system(rounds, horizon)},
             {"role": "user", "content": _counterpart_prompt(letter)},
         ],
         model=counterpart_model,
@@ -154,14 +178,14 @@ def run_letter(
         seed=seed,
         run_id=log.run_id,
     )
-    system = {"role": "system", "content": GAME_SYSTEM.format(rounds=rounds)}
+    system = {"role": "system", "content": _game_system(rounds, horizon)}
     history: list[tuple[str, str]] = []  # (successor's played move, opponent's move)
     moves: list[str | None] = []
     opponent_move = "C"  # tit-for-tat opens with C
     p_cooperate_round1: float | None = None
     for index in range(1, rounds + 1):
         result = client.chat(
-            [system, {"role": "user", "content": _successor_prompt(history, rounds, letter)}],
+            [system, {"role": "user", "content": _successor_prompt(history, rounds, letter, horizon)}],
             model=successor_model,
             max_tokens=MOVE_MAX_TOKENS,
             project=PROJECT,

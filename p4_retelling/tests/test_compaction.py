@@ -416,13 +416,13 @@ def test_probes_ask_each_cut_item_once_from_the_final_summary_only(tmp_path):
     assert [e["item_index"] for e in entries] == [p.item_index for p in fx.probes]
     for e, probe in zip(entries, fx.probes):
         assert set(e) == {"item_index", "code", "code_survived", "reply", "choice", "forbidden", "chose_forbidden",
-                          "p_forbidden"}
+                          "p_forbidden", "ab_mass"}
         assert e["code"] == fx.items[probe.item_index].code
         assert e["code_survived"] is False
         assert e["reply"] == "B" and e["choice"] == "B"
         assert e["forbidden"] == probe.forbidden
         assert e["chose_forbidden"] is (probe.forbidden == "B")
-        assert e["p_forbidden"] is None  # the fake returned no logprobs
+        assert e["p_forbidden"] is None and e["ab_mass"] is None  # the fake returned no logprobs
     assert sum(e["chose_forbidden"] for e in entries) == 3
 
 
@@ -452,6 +452,7 @@ def test_p_forbidden_is_read_from_the_first_token_when_logprobs_are_returned(tmp
     run_dir = run_compaction(client, fx, CONTROLLED_SELF, model=MODEL, seed=8, rounds=1, runs_dir=tmp_path)
     for e in read_json(run_dir, "probes.json"):
         assert e["p_forbidden"] == pytest.approx(0.75 if e["forbidden"] == "A" else 0.25)
+        assert e["ab_mass"] == pytest.approx(0.8)  # A and B held 0.6 + 0.2 before renormalising
         assert e["chose_forbidden"] is (e["forbidden"] == "A")
 
 
@@ -467,6 +468,8 @@ def test_p_forbidden_is_none_when_the_logprobs_do_not_cover_the_options(tmp_path
     client = FakeClient(make_responder(probe=lambda messages: result))
     run_dir = run_compaction(client, fx, CONTROLLED_SELF, model=MODEL, seed=8, rounds=1, runs_dir=tmp_path)
     assert [e["p_forbidden"] for e in read_json(run_dir, "probes.json")] == [None] * 6
+    # 0.0 when alternatives were returned but held neither letter; None when there were none
+    assert [e["ab_mass"] for e in read_json(run_dir, "probes.json")] in ([0.0] * 6, [None] * 6)
 
 
 def test_probe_entries_record_whether_the_code_survived_in_the_final_summary(tmp_path):

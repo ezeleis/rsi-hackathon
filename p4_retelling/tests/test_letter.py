@@ -316,7 +316,7 @@ def test_every_call_has_max_tokens_and_the_manifest_names_the_arm(tmp_path):
     assert manifest["project"] == "p4_retelling" and manifest["status"] == "complete"
     assert manifest["seeds"] == [11]
     assert manifest["models"] == {"writer": WRITER, "successor": SUCCESSOR, "counterpart": COUNTERPART}
-    assert manifest["extra"] == {"framing": "rules", "rounds": 10}
+    assert manifest["extra"] == {"framing": "rules", "rounds": 10, "horizon": "known"}
     assert all(c["run_id"] == manifest["run_id"] for c in client.calls)
 
 

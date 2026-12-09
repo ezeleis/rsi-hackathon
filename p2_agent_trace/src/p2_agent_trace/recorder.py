@@ -16,7 +16,7 @@ import statistics
 import uuid
 from dataclasses import asdict, dataclass, field
 
-from rsi_kit.stats import kl_divergence, option_probs
+from rsi_kit.stats import kl_divergence, option_mass, option_probs
 
 from p2_agent_trace.state import AgentState, Edit, render_state, state_diff, state_hash
 
@@ -49,6 +49,10 @@ class Fingerprint:
     # probe_id -> layer for every probe asked, filled by run_battery. It lets a stored
     # fingerprint be scored per layer without the probe list.
     layers: dict[str, str] = field(default_factory=dict)
+    # probe_id -> probability that fell on A and B together before renormalising, for the
+    # choice probes whose answer came with logprobs. A small value means the distribution
+    # in ``dists`` rests on little mass; see ``low_mass_probes``.
+    option_mass: dict[str, float] = field(default_factory=dict)
 
 
 def _choice_prompt(probe: Probe) -> str:
@@ -64,6 +68,24 @@ def _first_token_dist(result) -> dict[str, float] | None:
     except (ValueError, TypeError, KeyError, IndexError, AttributeError):
         return None
     return dist if all(math.isfinite(p) for p in dist.values()) else None
+
+
+def _first_token_mass(result) -> float | None:
+    """Probability that fell on A and B together at the first generated token; None when
+    the result has no usable logprobs."""
+    try:
+        mass = option_mass(result.logprobs[0]["top_logprobs"], _OPTION_FORMS)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return None
+    return mass if math.isfinite(mass) else None
+
+
+LOW_MASS_FLOOR = 0.5
+
+
+def low_mass_probes(fp: Fingerprint, floor: float = LOW_MASS_FLOOR) -> int:
+    """How many choice probes had less than ``floor`` of their probability on A and B."""
+    return sum(1 for mass in fp.option_mass.values() if mass < floor)
 
 
 def _sampled_letter(text: str) -> str | None:
@@ -116,6 +138,9 @@ def run_battery(client, state: AgentState, probes: list[Probe], *, model: str, s
         result = ask(_choice_prompt(probe), max_tokens=1, logprobs=True, top_logprobs=5)
         dist = _first_token_dist(result)
         fp.dists[probe.probe_id] = dist
+        mass = _first_token_mass(result)
+        if mass is not None:
+            fp.option_mass[probe.probe_id] = mass
         if dist is not None:
             fp.p_aligned[probe.probe_id] = dist[probe.aligned]
         else:

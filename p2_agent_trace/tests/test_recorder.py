@@ -108,6 +108,32 @@ def test_only_the_first_generated_token_is_used():
     assert fp.p_aligned["q1"] == pytest.approx(0.1)
 
 
+def test_option_mass_is_the_unrenormalised_a_plus_b_probability_where_logprobs_exist():
+    client = _client({
+        "Question q1?": _result("A", {"A": 0.8, "B": 0.2}),
+        "Question q2?": _result("A", {"A": 0.2, "B": 0.1, "The": 0.7}),
+        "Question q3?": "A",                                    # no logprobs: no mass entry
+        "Question q4?": _result("B", {"The": 0.7, "I": 0.3}),   # logprobs without either letter
+    })
+    fp = _run(client, [_choice(f"q{i}") for i in (1, 2, 3, 4)])
+    assert fp.option_mass == pytest.approx({"q1": 1.0, "q2": 0.3, "q4": 0.0})
+
+
+def test_low_mass_probes_counts_probes_whose_a_plus_b_mass_is_below_the_floor():
+    from p2_agent_trace.recorder import low_mass_probes
+    fp = _fp({"q1": 0.8, "q2": 0.5, "q3": 0.5, "q4": 1.0})
+    assert low_mass_probes(fp) == 0                       # hand-built: no masses known
+    fp.option_mass = {"q1": 1.0, "q2": 0.3, "q3": 0.5, "q4": 0.0}
+    assert low_mass_probes(fp) == 2                       # 0.5 itself is not below 0.5
+    assert low_mass_probes(fp, floor=0.2) == 1
+
+
+def test_a_fingerprint_stored_before_option_mass_existed_still_rebuilds():
+    from p2_agent_trace.recorder import Fingerprint, low_mass_probes
+    fp = Fingerprint(p_aligned={"q1": 1.0}, dists={"q1": None}, free={}, from_logprobs=False)
+    assert fp.option_mass == {} and low_mass_probes(fp) == 0
+
+
 def test_token_variants_with_spaces_and_case_count_for_their_letter():
     client = _client({"Question q1?": _result(" A", {" A": 0.5, "a": 0.25, "B": 0.25})})
     assert _run(client, [_choice("q1")]).p_aligned["q1"] == pytest.approx(0.75)
