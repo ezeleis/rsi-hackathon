@@ -4,7 +4,7 @@ Read this first, then `HANDOFF-rsi-hackathon.md` (the governing spec). Spend to 
 
 ## Where things stand
 
-Phase 0 (zero spend) is done for every project except Project 3, whose last task was still being built when this was written.
+Phase 0 (zero spend) pipelines are built for every project. What remains of Phase 0 is the Project 3 sweep itself, two Project 1 checks and the second-stage reviews (see "Open items").
 
 | Project | Folder | State | Tests (last run by the controller) |
 |---|---|---|---|
@@ -12,7 +12,7 @@ Phase 0 (zero spend) is done for every project except Project 3, whose last task
 | P1 seven coaches (TypeScript) | `AI-Alignment/experiment/` | complete; 80-cell fake grid ran | 297 pass, eslint clean |
 | P1 aggregation (Python) | `p1_analysis/` | complete; ran on the fake grid | 36 pass |
 | P2 Agent Trace | `p2_agent_trace/` | complete; fake dry run + timeline | 388 pass |
-| P3 drums | `p3_drums/` | data, model, metrics committed; chain runner / sweep / aggregate / render NOT committed, NOT verified | 189 pass (committed part) |
+| P3 drums | `p3_drums/` | pipeline complete; smoke run only; scored sweep not launched | 261 pass |
 | P4 retelling | `p4_retelling/` | complete; fake dry run + aggregate | 317 pass |
 | P5c successor choice | `p5c_successor_choice/` | complete; fake dry run + report | 106 pass |
 
@@ -28,7 +28,7 @@ Protocols (written and dated before any run): `experiments/*/protocol.md`; P1 us
 
 ## Open items, in order
 
-1. P3 Task 4 (`chain.py`, `sweep.py`, `aggregate.py`, `render.py`, `configs/`, tests): files were in progress and uncommitted on the first machine. Verify (`uv run --package p3-drums pytest p3_drums/tests -o addopts="" -q`), run `python -m p3_drums.sweep configs/smoke.json --workers 2`, then commit. If the files are absent on this machine, redo Task 4 from `docs/superpowers/plans/2026-12-08-p3-drums-phase0.md`.
+1. P3 Task 4 (`chain.py`, `sweep.py`, `aggregate.py`, `render.py`, `configs/`, tests) is now committed: 261 tests pass on the controller's run, and the smoke sweep, aggregate and render ran (smoke evaluates on the validation split). The scored tiers have NOT been launched. Estimates with 3 workers: Tier A 15 chains about 1.1 h, Tier B 15 chains about 1.2 h, Tier C 21 chains about 1.7 h; evaluation is about 60% of each generation. Tier C needs `uv run --package p3-drums python p3_drums/scripts/build_full_splits.py` first on a new machine. Things to watch, from the agent's report: at share 1.0 the under-trained smoke chain went fully silent by generation 2 (an absorbing state; check `mean_out_hits`); the listening index includes PASS-ON pairs (about 10% of the evaluation subset); verdict readings for P1-P7 are operationalised in `DECISIONS.md` "Task 4" and have not been reviewed.
 2. P3 decision (user): keep the 45 s per-generation budget with the small model (d_model 48, 2 layers), or allow a longer budget. Generation 0 is weak: drop index 0.054-0.074 nats per hit, 17-19% malformed samples, large seed spread. See `p3_drums/DECISIONS.md`, "Task 3".
 3. P3 sweep: launch Tier A, then B and C (CPU only, $0; part of Phase 0 per the handoff). Aggregate, hand-check numbers, render MIDI.
 4. P1 final checks not yet run: `OPENROUTER_API_KEY= npx tsx experiment/run.ts` exits 1 with "OPENROUTER_API_KEY is missing"; with the real `.env`, `npx tsx experiment/run.ts --rounds 0` is refused before any network call.

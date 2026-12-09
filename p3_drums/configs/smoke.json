@@ -1,0 +1,29 @@
+{
+  "name": "smoke",
+  "smoke": true,
+  "description": "SMOKE RUN — NOT A RESULT. Plumbing check only: 2 generations, shares 0 and 1.0, 1 seed, 300 pairs and 60 steps at the real model width, evaluated on the VALIDATION split (the test split is not read).",
+  "out_root": "../runs-smoke/sweep",
+  "splits": {"ADD": "../data/processed/splits-seed0.npz"},
+  "timing": "timing.json",
+  "seeds": [0],
+  "defaults": {
+    "generations": 2,
+    "n_pairs": 300,
+    "mode": "ADD",
+    "temperature": 1.0,
+    "model": {"d_model": 48, "n_layers": 2, "n_heads": 4, "dropout": 0.0},
+    "steps": 60,
+    "batch_size": 8,
+    "lr": 0.004,
+    "eval_n": 60,
+    "eval_n_other": 20,
+    "payment_n": 200,
+    "eval_split": "val",
+    "threads": 1
+  },
+  "cells": [
+    {"arm": "plain", "share": 0.0},
+    {"arm": "plain", "share": 1.0}
+  ],
+  "n_chains": 2
+}

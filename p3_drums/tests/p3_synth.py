@@ -31,3 +31,23 @@ def independent_pairs(n, seed=0):
     rng = random.Random(seed + 1000)
     outs = [[Hit(18, 0, 2, 3)], [Hit(22, 1, 2, 4)], []]
     return [Pair(p.header, p.inp, list(rng.choice(outs)), p.file_id) for p in copy_pairs(n, seed)]
+
+
+def tiny_splits(n_pool=20, n_val=8, n_test=12, seed=0, mode="ADD", pass_rate=0.25):
+    """Four small splits with all three TASKs (copy-task pairs with the TASK token rewritten), for chain tests."""
+    from dataclasses import replace
+
+    from p3_drums.vocab import TASKS
+
+    sizes = {"pool_a": n_pool, "pool_b": n_pool, "val": n_val, "test": n_test}
+    splits = {}
+    for k, (key, n) in enumerate(sizes.items()):
+        pairs = []
+        for t, task in enumerate(TASKS):
+            for p in copy_pairs(n, seed=seed + 10 * k + t, pass_rate=pass_rate):
+                out = p.out
+                if mode == "FULL":
+                    out = [h for h in p.inp if h.step >= 16]
+                pairs.append(Pair(replace(p.header, task=task, mode=mode), p.inp, out, f"{key}-{task}-{p.file_id}"))
+        splits[key] = pairs
+    return splits

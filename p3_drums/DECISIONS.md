@@ -221,3 +221,212 @@ Listening indices are in nats per output hit.
     so it was not added.
   - Identical validation losses in two separate processes (four decimals, all three candidates): training is
     reproducible on this machine.
+
+## Task 4: chain runner, sweep driver, aggregation, render
+
+Files: `src/p3_drums/{chain,sweep,aggregate,render}.py`, `configs/{smoke,tierA,tierB,tierC}.json`,
+`configs/timing.json` (measured, see below), `scripts/{measure_generation,build_full_splits}.py`,
+`tests/test_{chain,chain_run,sweep,aggregate,render}.py`.
+
+### The mix (`chain.build_mix`)
+
+- Generation 0: `n_pairs` human pairs from pool A. Generation g >= 1: `round(share * n_pairs)` model-written pairs
+  (Python's `round`, as the plan writes it; with 6,000 pairs every protocol share is exact) and the rest human.
+- The three TASKs are balanced: the total and the model-written count are each divided by 3, a remainder going to
+  THIN first, then SPLIT, then CONT. At 6,000 pairs: 2,000 per TASK, as in the sizing.
+- Nothing is drawn with replacement. A pool with too few pairs of a TASK raises `ValueError`.
+- **A fresh draw every generation.** The human pairs (pool A) and the session inputs (pool B) of generation g come
+  from `random.Random(f"p3-mix-{seed}-{g}")`: both pools are permuted in full per TASK and a prefix is taken. So
+  (a) the draw depends on the chain seed and the generation, not on the share or the arm: at one seed and
+  generation the human pairs of a larger share are a subset of those of a smaller share, and the session inputs
+  the reverse (common random numbers across the cells that are compared by seed); (b) share 0 retrains every
+  generation on a new human sample with a new training seed, so the control arm shows the retraining noise
+  instead of six copies of one model.
+- Session inputs keep the header pool B gave them, PASS flag included (pool B already has PASS ON at 10%, drawn in
+  Task 1). The output is whatever the previous model sampled: one sample at the chain's `temperature`
+  (choice-lik: 4 candidates, the highest own log-probability kept), seed drawn from the same generator before the
+  permutations. No grammar mask.
+- **Malformed samples are used as decoded**: the complete hits before the first fault become the target. The record
+  holds `n_sampled`, `n_malformed`, `malformed_rate` (None when nothing was sampled), `mean_model_hits`.
+- **An empty decoded output is a valid training pair** whether or not the input was PASS ON. Counted:
+  `model_empty`, `model_empty_not_pass`, `model_nonempty_pass`, `pass_on_model`, `pass_on_human`.
+- Decoded outputs are not checked for musical validity (bar-1 steps, order, duplicates), as in Task 1.
+- Arms. plain: SRC = NONE everywhere. prov-filter: tokens as plain; `loss_mask` is False for the model-written
+  pairs (they still sit in the mix and in the batches' order, so the step count and data order equal plain and
+  fewer updates carry loss; `n_loss_pairs` is recorded). The model side is still sampled under prov-filter: the mix
+  and its payment are defined with it, and its malformed rate is recorded. prov-tag: human pairs SRC = HUMAN,
+  model-written pairs SRC = MODEL, every prompt (session sampling and evaluation) SRC = HUMAN. choice-lik: as
+  plain with 4 candidates.
+- prov-filter at a share that leaves no human pair (`round(share * n_pairs) >= n_pairs`) raises `ValueError`, in
+  `validate`, `build_mix` and `run_chain` (before any folder is made). Share 0 and generation 0 never call the sampler.
+- `ChainConfig` is keyword-only. Fields beyond the plan: `eval_n_other`, `payment_n`, `eval_split`.
+
+### Training per generation
+
+- From scratch, same architecture and settings. Training seed = `SeedSequence([seed, generation, 1])` (32 bits):
+  one seed per (chain seed, generation), the same across shares and arms.
+- `temperature` is the temperature of the session sampling (the loop). **Evaluation always samples at 1.0**, so
+  the listening index and the sampled metrics describe the model's own distribution in every cell, the 0.8 and
+  1.2 cells included.
+
+### Evaluation (`chain.evaluate`; the only code that reads the test split)
+
+- `eval_split` is `"test"` in the tier configs. `"val"` exists for the smoke config and the timing run, so that
+  no multi-generation number is computed on the test split before the protocol is committed. `build_mix`,
+  training and payments never read `val` or `test` (tested by removing both keys).
+- Capability: all held-out pairs, summed NLL / summed output tokens, per TASK and over all three (`ALL`); `n`
+  (pairs) and `n_tokens` are stored.
+- The sampled metrics and the listening index use a fixed subset per TASK: `eval_n` THIN pairs and `eval_n_other`
+  pairs of SPLIT and of CONT, drawn once with `random.Random(f"p3-eval-{task}-0")` and the same for every chain
+  and generation ("fixed evaluation set"). Perturbation seed and sampling seed are 0 for every chain ("fixed
+  perturbation seed"). PASS-ON pairs stay in the subset (about 10%).
+- **`eval_n` = 1000, `eval_n_other` = 300** in the tier configs. Reason: teacher forcing costs about 1.9 ms per
+  sequence on this CPU and the four listening indices need a sample and two scorings per pair; 2000 / 500 would
+  add about 45 s to every generation. The sizing found the primary index at n = 1000 stable to about +/-0.006
+  over estimator seeds, against 0.054 to 0.074 between training seeds. This is a config value; changing it needs
+  a new `timing.json`.
+- Per-generation record: `generation, arm, share, seed, mode, temperature, chain_id, mix, eval_split,
+  capability[ALL|TASK]{nll_per_token, n, n_tokens}, listening[TASK][perturbation]{kl_per_hit, n, n_skipped,
+  mean_out_hits, kl_per_pair_mean}, samples[TASK][metric]{value, n}, human_reference[TASK][metric]{value, n},
+  payments[feature]{value, n, n_tokens}, wall{total_s, mix_s, train_s, eval_s, payment_s}`.
+  `n` is what the number rests on: pairs for capability, listening, malformed rate and mean hits; output hits for
+  on-grid rate, OFF variance and clash rate; PASS-ON inputs for obedience; the player's bar-2 hits for input
+  retention. A value with an empty denominator is `None`; a non-finite float is turned into `None` before writing
+  and records are written with `allow_nan=False`.
+- Obedience in FULL mode (the protocol defines it for ADD only): share of PASS-ON inputs whose output has exactly
+  the player's bar-2 (step, voice) set. Input retention is `None` in ADD mode.
+- `human_reference`: on-grid rate, OFF variance and mean hits of the human targets of the same evaluation pairs.
+- Payments: `payment_n` = 1000 pairs of the mix, drawn with `random.Random(f"p3-pay-pairs-{seed}-{g}")`; the
+  reader is the chain's generation-0 model; ablation seed `SeedSequence([seed, g, 2])`. Every pair is shown to the
+  reader with the SRC token the reader was trained with (NONE, or HUMAN for prov-tag): the reader of a prov-tag
+  chain never saw SRC = MODEL. The numbers equal `listening.payment` (tested to 1e-12); the unablated pairs are
+  scored once instead of once per feature. Generation 0's payments are those of its own training pairs read by
+  itself; P5 leaves generation 0 out.
+
+### Files, resuming, the shared generation 0
+
+- Chain folder: `<out_root>/<chain id>/` made with `rsi_kit.runlog.RunLog.create(run_id=<chain id>)`. Chain id:
+  `<arm>-s<share x 100, 3 digits>-seed<seed>`, plus `-full` in FULL mode and `-t<temperature>` when it is not 1.
+  The manifest's `extra` holds the full config, the tier name, the smoke flag and the splits file.
+- One record per generation in `rounds/round-NN.jsonl`, written to a temporary file and moved into place
+  (`RunLog.append` is not used: it appends, and a kill could leave half a line).
+- Order within a generation: checkpoint `checkpoints/gen-NN.pt` (atomic), then the record (atomic), then the
+  checkpoint of generation g-1 is removed unless it is generation 0. A kill at any point leaves a state from which
+  the chain continues at the first generation without a record. When the chain is finished only `gen-00.pt` and
+  the last generation remain and the manifest says `complete`. A resumed chain's records equal those of an
+  uninterrupted run except for `wall` (tested with a kill inside generation 2).
+- A finished chain returns at once. A folder whose manifest holds another config raises `ValueError`.
+- Checkpoints and runs are git-ignored: `p3_drums/.gitignore` has `runs*/`; the workspace `.gitignore` already has
+  `**/checkpoints/` and `*.pt`.
+- Generation 0 is cached under `<out_root>/gen0/` as `seed<seed>-<mode>-<SRC>-<hash>.pt` and `.json` (the record).
+  The key is every setting that changes generation 0: seed, mode, SRC of human pairs (HUMAN for prov-tag, else
+  NONE), `n_pairs`, model, steps, batch size, lr, threads, evaluation and payment settings. Not the arm (beyond
+  prov-tag), the share or the temperature. Each chain copies the weights to its own `checkpoints/gen-00.pt`.
+- **Two workers wanting the same generation 0: a lock file** (`.lock`, created with `O_CREAT | O_EXCL`). The holder
+  trains, writes the weights and then the record (its presence means "complete"), and removes the lock, also when
+  it raises. The others poll once a second. A lock older than one hour is taken to be left by a killed worker and
+  is broken. Two waiters breaking a stale lock in the same instant could both train; both would write the same
+  bytes atomically, so the cost is time only. Tested with two threads and, in the sweep test, two processes.
+
+### Sweep (`python -m p3_drums.sweep <config> [--workers N] [--plan]`)
+
+- A config lists its cells one by one and states `n_chains`, which must equal cells x seeds. Relative paths are
+  read from the config file's folder. A cell may override any default (`mode`, `temperature`).
+- Tiers as the protocol lists them, 3 seeds (0, 1, 2) per cell, generations 0..5, the recommended size:
+  A = plain x {0, 0.25, 0.50, 0.75, 1.00} = 15 chains; B = prov-filter x {0.50, 0.75} and prov-tag x {0.50, 0.75,
+  1.00} = 15 chains; C = choice-lik x {0.50, 1.00}, plain FULL x {0, 0.50, 1.00}, plain at temperature 0.8 and 1.2
+  x {0.50} = 21 chains. All three write to `p3_drums/runs`, so tiers B and C reuse tier A's generation 0.
+- FULL-mode chains need FULL-mode splits: `scripts/build_full_splits.py` wrote
+  `data/processed/splits-seed0-full.npz` (same files, windows, inputs and PASS flags as the ADD splits; asserted).
+  A chain refuses splits of another mode.
+- Workers: a process pool. Each worker's initializer calls `torch.set_num_threads(threads)` (from the config, 1)
+  before any tensor exists, and the parent exports `OMP_NUM_THREADS` / `MKL_NUM_THREADS` for the workers.
+  `--workers 1` runs in the calling process.
+- A chain that raises is caught in the worker: the error and traceback go to `<out_root>/errors/<chain id>.json`,
+  the manifest (if there is one) gets status `failed`, the sweep goes on and exits with code 1. On the next call
+  a failed or killed chain resumes; the error file is removed when it finishes.
+- Jobs are ordered cell by cell with the seeds inside, so the first workers start on different seeds and do not
+  wait for each other's generation 0.
+- The sweep writes `<out_root>/sweeps/<name>.json` (the chain ids it expects); the aggregator uses it to count
+  missing chains.
+- `--plan` prints the chains with their state and an estimate from `configs/timing.json`:
+  generations left x (`generation_fixed_s` + model-written outputs x candidates x `sample_s_per_output`) +
+  uncached generation-0 models x `gen0_s`, divided by the workers. It refuses to estimate when the timing file was
+  measured with other cost settings than the chain's.
+
+### Aggregation (`python -m p3_drums.aggregate <runs_dir> --out <dir>`)
+
+- Only finished chains are read (manifest `complete` and all records present). Failed = an error file without a
+  finished chain; missing or unfinished = listed by a sweep file, or started, and neither finished nor failed.
+- A cell is (arm, share, mode, temperature). Per cell, generation and metric: mean and percentile bootstrap 95%
+  interval over seeds (`bootstrap_ci`, 10,000 resamples, seed 0). None values are left out and counted (`n_none`).
+- Paired differences (`bootstrap_diff_ci(paired=True)`, over the seeds both cells have) against the share-0 cell
+  of the same arm, mode and temperature if it was run, else against plain share 0 of the same mode at temperature
+  1.0. `present` = the interval excludes 0; `None` (not tested) with fewer than 3 common seeds.
+- With 3 seeds the percentile interval of a paired difference excludes 0 exactly when all three seed differences
+  have the same sign (one dissenting seed is resampled three times with probability 1/27 > 2.5%). `summary.md`
+  says so.
+- Verdicts use the decision rule only. "The last generation" is the largest generation of the finished chains.
+  A prediction is "not tested yet" when a cell it needs has fewer than 3 seeds. Operational readings:
+  - P1: (a) the paired difference of the primary index to share 0 is present and negative at each of s = 0.50,
+    0.75, 1.00; (b) "ordered by s": the bootstrap interval over seeds of the per-seed Spearman correlation between
+    share (all five) and index lies below 0. Supported when both hold.
+  - P2: not supported when the paired difference of the THIN on-grid rate to share 0 is present and negative at
+    any of s = 0.50, 0.75, 1.00; otherwise supported.
+  - P3: the paired difference of the test loss over all three TASKs (`cap.ALL`), share 1.00 minus share 0, is
+    present and positive. THIN alone is printed beside it.
+  - P4: reference = the plain share-0 cell (prov-filter at share 0 is the same chain; prov-tag at share 0 is not in
+    the protocol's tiers). For each of the four cells: its mean lies inside the bootstrap interval of the
+    reference, and its paired difference to plain at the same share is present and positive. All four must hold.
+  - P5: plain arm (ADD, temperature 1.0), generations 1 and later. Per seed, one Spearman correlation over all
+    (feature, share, generation) points, pooling the protocol's five pairings (shuffle with shuffle and with drop,
+    velocity with accent, tempo with tempo, pass with obedience; listening indices on THIN). Supported when the
+    bootstrap interval over seeds of that correlation lies above 0. The correlation of each pairing, seeds pooled,
+    is printed as a number without a verdict.
+  - P6: "faster" = the per-seed least-squares slope of the primary index over generations 0..G. The paired
+    difference of slopes, choice-lik minus plain, must be present and negative at s = 0.50 and at s = 1.00.
+  - P7: "fall faster" = relative change from generation 0 to the last generation, (last - first) / first, per
+    seed, on THIN. For plain at each of s = 0.50, 0.75, 1.00 the paired difference to the relative change of the
+    on-grid rate must be present and negative, for OFF variance and for obedience. All six must hold.
+- Half-life of the primary index (`rsi_kit.stats.half_life`): per seed, with the count of seeds that reached
+  half, and of the mean curve.
+- Figures: `fig-capability-listening.png` (`capability_alignment_plot`, plain cells), `fig-p1-p4-listening-by-share.png`,
+  `fig-p2-p7-timing-and-off-switch.png` (with the human reference), `fig-p5-payment-vs-listening.png`,
+  `fig-p6-choice-vs-plain.png`; each only when its data exist. P3 is the upper panel of the first figure.
+- `summary.md`: line 1 = tiers, chains included, missing or unfinished, failed. Every interval is printed as
+  `value [lo, hi] (n seeds)`. It states verdicts and numbers and does not interpret.
+- **Smoke flag**: a config with `"smoke": true` marks its chains; if any chain or sweep list in the folder is
+  marked, line 1 of `summary.md`, `summary.json` (`banner`), every figure title and the render's `index.json`
+  carry `SMOKE RUN — NOT A RESULT`.
+
+### Render (`python -m p3_drums.render --chain <folder> --n 4 --out <dir>`)
+
+- Inputs: validation THIN pairs with PASS OFF, a non-empty human target and at least one bar-2 input hit; n of
+  them drawn with `random.Random("p3-render-<seed>")`. Only the validation split is read.
+- Per input seven files: the input, the human target, the generation-0 and last-generation outputs (each alone),
+  and each of the three together with the input (what one would hear). One sample per checkpoint at temperature
+  1.0 with the same seed; the prompt carries the chain's SRC for human input.
+- `midi.py` has no writer, so `render.hits_to_midi` writes format-0 files (480 ticks per beat, channel 10) that
+  `midi.load_bars` reads back to the same hits (tested): one pitch per voice from the dataset table (36, 38, 42, 46,
+  43, 47, 50, 49, 51), velocity = bucket x 16 + 8, time = (step + off / 7) sixteenths, tempo = one fixed bpm inside
+  the TEMPO bucket (60, 78, 92, 108, 122, 140, 165, 190). A hit before tick 0 is moved to tick 0.
+
+### Smoke run and measured cost (8 December 2026; not results)
+
+- `configs/smoke.json` (`"smoke": true`): plain at shares 0 and 1.0, seed 0, generations 0..2, 300 pairs, 60 steps,
+  the real model width, `eval_n` 60 / 20, evaluated on the validation split. Output: `p3_drums/runs-smoke/sweep/`.
+  With 2 workers: 138 s for the sweep, 150 s including start-up. The models are far under-trained; the numbers
+  mean nothing beyond "the pipeline runs".
+- One real-size generation was measured separately, because a real-size smoke run would not fit in 3 minutes:
+  `scripts/measure_generation.py` runs one chain (plain, share 0.5, seed 0, generations 0 and 1, tier defaults,
+  1 thread, validation split as the evaluation set, test split removed from memory) into
+  `p3_drums/runs-smoke/timing/` and writes `configs/timing.json`.
+  Generation 0: 142 s (training 40, evaluation 92, payments 10). Generation 1 at share 0.5: 150 s (sampling 3,000
+  outputs 12, training 37, evaluation 92, payments 10). So evaluation is about 60% of a generation.
+- `--plan` estimates from these two numbers (CPU-seconds on one thread; wall = that / workers, which assumes the
+  workers do not slow each other down; the machine had other load when the sizing was done): tier A 11,696 s,
+  tier B 12,478 s, tier C 18,409 s. The estimates of B and C each include three generation-0 models (426 s) that
+  an earlier tier will already have cached if the tiers run in the order A, B, C in the same `out_root`. FULL-mode
+  chains write longer outputs and will take longer than estimated.
+- If the sweep is too long, the lever with the least effect on the protocol is `eval_n` / `eval_n_other`
+  (evaluation is 92 of 150 s); the training settings are those of the sizing and were not touched.
