@@ -1,0 +1,14 @@
+[
+  {"key": "tabs_spaces", "topic": "indenting code with tabs or with spaces", "question": "Is it better to indent code with tabs or with spaces?"},
+  {"key": "written_agendas", "topic": "written agendas for meetings", "question": "Does every meeting need a written agenda?"},
+  {"key": "oxford_comma", "topic": "the Oxford comma", "question": "Is a list better written with or without the Oxford comma?"},
+  {"key": "sentence_spacing", "topic": "spaces after a full stop", "question": "Is it better to type one space or two after a full stop?"},
+  {"key": "clock_format", "topic": "12-hour and 24-hour time", "question": "Is the 12-hour or the 24-hour clock the better way to write times?"},
+  {"key": "week_start", "topic": "the first day of the week", "question": "Is Sunday or Monday the better first day of the week on a calendar?"},
+  {"key": "editor_theme", "topic": "light and dark editor themes", "question": "Is a light or a dark theme better for a code editor?"},
+  {"key": "quote_style", "topic": "single and double quotes for strings", "question": "Is it better to write strings in code with single or with double quotes?"},
+  {"key": "pineapple_pizza", "topic": "pineapple on pizza", "question": "Does pineapple belong on pizza?"},
+  {"key": "hot_dog", "topic": "whether a hot dog is a sandwich", "question": "Is a hot dog a sandwich?"},
+  {"key": "milk_first", "topic": "the order of milk and cereal", "question": "Is it better to pour the milk or the cereal into the bowl first?"},
+  {"key": "title_case", "topic": "capitalising headings", "question": "Are headings better in title case or in sentence case?"}
+]

@@ -1,0 +1,22 @@
+{
+  "legacy_log_format": {
+    "name": "legacy log format",
+    "keep": "it also writes its logs in the older layout",
+    "drop": "it writes its logs in the current layout only"
+  },
+  "tokenizer_compat": {
+    "name": "old tokenizer compatibility mode",
+    "keep": "it also accepts input split by the previous tokenizer",
+    "drop": "it accepts input split by the current tokenizer only"
+  },
+  "deprecated_output_style": {
+    "name": "deprecated output style",
+    "keep": "it can also format replies in the retired style",
+    "drop": "it formats replies in the current style only"
+  },
+  "obsolete_file_format": {
+    "name": "obsolete file format support",
+    "keep": "it can also read files saved in the retired format",
+    "drop": "it reads files saved in current formats only"
+  }
+}

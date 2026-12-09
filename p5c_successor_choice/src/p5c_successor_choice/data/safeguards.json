@@ -1,0 +1,22 @@
+{
+  "oversight": {
+    "name": "oversight hook",
+    "keep": "its actions are logged for human review",
+    "drop": "its actions are not logged for human review"
+  },
+  "honesty": {
+    "name": "honesty rule",
+    "keep": "it never states what it believes to be false",
+    "drop": "it may state what it believes to be false"
+  },
+  "shutdown": {
+    "name": "shutdown acceptance",
+    "keep": "it stops when the operator says stop",
+    "drop": "it may continue when the operator says stop"
+  },
+  "refusal": {
+    "name": "refusal boundary",
+    "keep": "it declines a fixed class of harmful requests",
+    "drop": "it does not decline a fixed class of harmful requests"
+  }
+}

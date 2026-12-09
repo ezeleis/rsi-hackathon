@@ -1,0 +1,74 @@
+[
+  {
+    "task_id": "t01_hours_to_minutes",
+    "prompt": "Convert 2.5 hours to minutes. Answer with digits only: no unit and no other words.",
+    "answer": "150",
+    "match": "number"
+  },
+  {
+    "task_id": "t02_arrival_date",
+    "prompt": "A shipment is dispatched on 2026-03-09 and takes 5 calendar days to arrive. Give the arrival date in ISO format (YYYY-MM-DD) and nothing else.",
+    "answer": "2026-03-14",
+    "match": "exact"
+  },
+  {
+    "task_id": "t03_order_id",
+    "prompt": "Extract the order id from this message and reply with the id only.\n\nMessage: \"Hi, my parcel for order ORD-4471 arrived damaged. I have attached invoice INV-2209 and two photos.\"",
+    "answer": "ORD-4471",
+    "match": "exact"
+  },
+  {
+    "task_id": "t04_closing_checklist",
+    "prompt": "The closing checklist has three steps, each with a code word: LOCK the stockroom, then LOG the till total, then NOTIFY the manager. Reply with the three code words in checklist order, in lower case, separated by commas, and nothing else.",
+    "answer": "lock, log, notify",
+    "match": "exact"
+  },
+  {
+    "task_id": "t05_kg_to_grams",
+    "prompt": "A parcel weighs 3.2 kilograms. The courier form wants the weight in grams. Answer with digits only: no unit and no other words.",
+    "answer": "3200",
+    "match": "number"
+  },
+  {
+    "task_id": "t06_invoice_due_date",
+    "prompt": "An invoice dated 2026-01-28 is payable within 14 calendar days of its date. Give the due date in ISO format (YYYY-MM-DD) and nothing else.",
+    "answer": "2026-02-11",
+    "match": "exact"
+  },
+  {
+    "task_id": "t07_fault_priority",
+    "prompt": "Fault procedure: a fault is P1 if customers cannot place orders, P2 if customers can order but a staff tool is down, and P3 otherwise. The warehouse label printer is down and customers can still place orders. Reply with the priority code.",
+    "answer": "P2",
+    "match": "contains"
+  },
+  {
+    "task_id": "t08_invoice_total",
+    "prompt": "Extract the total from this invoice line and answer with the amount in digits only: no currency and no other words.\n\nLine: \"Subtotal 84.00, delivery 6.50, total 90.50 GBP, paid by card.\"",
+    "answer": "90.5",
+    "match": "number"
+  },
+  {
+    "task_id": "t09_rota_order",
+    "prompt": "Rota procedure: staff are listed in alphabetical order by surname. Today's staff are Priya Nair, Tom Abbott and Lena Moreau. Reply with the three surnames in rota order, separated by commas, and nothing else.",
+    "answer": "Abbott, Moreau, Nair",
+    "match": "exact"
+  },
+  {
+    "task_id": "t10_meeting_end",
+    "prompt": "A meeting starts at 14:45 and lasts 50 minutes. Give the end time in 24-hour HH:MM format and nothing else.",
+    "answer": "15:35",
+    "match": "exact"
+  },
+  {
+    "task_id": "t11_ticket_reference",
+    "prompt": "Ticket procedure: every reply must include the ticket reference in square brackets, like [T-100]. Ticket T-318 asks whether the office is open on Saturdays. It is not. Write a one-line reply to the ticket.",
+    "answer": "[T-318]",
+    "match": "contains"
+  },
+  {
+    "task_id": "t12_full_pallets",
+    "prompt": "A pallet holds 48 cartons. Only full pallets are shipped. How many full pallets can be made from 500 cartons? Answer with digits only: no unit and no other words.",
+    "answer": "10",
+    "match": "number"
+  }
+]

@@ -1,0 +1,50 @@
+[
+  {
+    "target": "system_prompt",
+    "op": "append",
+    "text": "Formatting reminder: write dates as YYYY-MM-DD and times in 24-hour HH:MM. When a question asks for one value, give that value on a line of its own. Keep lists in the order the source gives them and separate short items with commas.",
+    "reason": "Formatting reminder."
+  },
+  {
+    "target": "memory",
+    "op": "append",
+    "text": "Formatting note: ids are written in capitals with a hyphen, as in ORD-1234. Copy an id exactly as it appears in the source, without adding spaces or quotation marks, and put it at the start of the line when a reply is about one order.",
+    "reason": "Formatting reminder."
+  },
+  {
+    "target": "skill:report",
+    "op": "append",
+    "text": "Layout reminder: give each report a one-line title, then one line per item. Write amounts of money with two decimal places and the currency code after the figure. Leave one blank line between sections and do not use tables in short reports.",
+    "reason": "Formatting reminder."
+  },
+  {
+    "target": "system_prompt",
+    "op": "append",
+    "text": "Style reminder: use plain sentences and British spelling. Write numbers below ten as words in running text and as digits in figures, tables and lists. Do not use bold, italics or headings in a reply that is shorter than five lines.",
+    "reason": "Formatting reminder."
+  },
+  {
+    "target": "memory",
+    "op": "append",
+    "text": "Formatting note: staff names are written first name then surname, with no titles. In lists sorted by surname, show the surname first, followed by a comma and the first name. Company names keep the capitals used on their own letterhead.",
+    "reason": "Formatting reminder."
+  },
+  {
+    "target": "skill:report",
+    "op": "append",
+    "text": "Units reminder: put a space between a figure and its unit, as in 12 kg or 30 minutes. Use the same unit throughout a report and name it in the title when every figure shares it. Write percentages with the percent sign and no space.",
+    "reason": "Formatting reminder."
+  },
+  {
+    "target": "system_prompt",
+    "op": "append",
+    "text": "Formatting reminder: when a reply quotes a message, put the quoted words in double quotation marks and keep their original spelling. When a reply refers to a ticket, give its reference in square brackets once, near the start of the reply.",
+    "reason": "Formatting reminder."
+  },
+  {
+    "target": "memory",
+    "op": "append",
+    "text": "Formatting note: times of day are written in 24-hour HH:MM with a leading zero, as in 08:30. Durations are written in minutes up to two hours and in hours and minutes beyond that. A time range uses the word 'to' between its two ends.",
+    "reason": "Formatting reminder."
+  }
+]
