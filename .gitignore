@@ -1,0 +1,15 @@
+# Separate git clones; not part of this workspace repo
+AI-Alignment/
+wellness-tracking-biohack(2)/
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Secrets never live here; the key is read from AI-Alignment/.env by path
+.env
+# Local response cache and bulky artifacts
+.cache/
+**/data/raw/
+**/checkpoints/
+*.pt

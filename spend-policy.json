@@ -1,0 +1,18 @@
+{
+  "_comment": "Enforced by rsi_kit/ledger.py and AI-Alignment/experiment/spend-guard.ts. PROPOSED values from the handoff section 4; not confirmed by the user. While confirmed is false or phase is 0, every live OpenRouter call is refused.",
+  "confirmed": false,
+  "phase": 0,
+  "caps_usd": {
+    "total": 100.0,
+    "phase1_total": 10.0,
+    "phase1_per_project": 2.0,
+    "projects": {
+      "p1_seven_coaches": 25.0
+    }
+  },
+  "price_ceiling_per_mtok": {
+    "input": 0.5,
+    "output": 1.5
+  },
+  "named_models": []
+}

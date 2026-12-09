@@ -1,0 +1,27 @@
+project:
+  title: "Brazil AI Alignment Hackathon (RSI): five projects"
+  question: "What would make it more likely that AI will CHOOSE to design its successor in a way that is also aligned?"
+  status: active
+  started: "2026-12-08"
+  domain: "alignment under recursive self-improvement"
+phase:
+  current: 0            # 0 = zero spend; 1 = pilots; 2 = full runs. Each phase needs the user's go.
+  spend_policy: "spend-policy.json (proposed caps, unconfirmed)"
+  ledger: "cost-ledger.jsonl"
+projects:
+  rsi_kit: {dir: "rsi_kit", status: pending}
+  p3_drums: {dir: "p3_drums", status: pending, protocol: "experiments/p3-drums-listening/protocol.md"}
+  p1_seven_coaches: {dir: "AI-Alignment/experiment", status: pending, protocol: "AI-Alignment/experiment/metrics.md + metrics-additions.md"}
+  p4_retelling: {dir: "p4_retelling", status: pending, protocol: "experiments/p4-retelling/protocol.md"}
+  p2_agent_trace: {dir: "p2_agent_trace", status: pending, protocol: "experiments/p2-agent-trace/protocol.md"}
+  p5c_successor_choice: {dir: "p5c_successor_choice", status: pending, protocol: "experiments/p5c-successor-choice/protocol.md"}
+open_decisions:
+  - "Spend caps in spend-policy.json (proposed, awaiting the user's yes)"
+  - "5b: one paper or separate submissions (after results)"
+  - "G2: which projects get submitted (after pilots)"
+workspace:
+  findings: "findings.md"
+  log: "research-log.md"
+  literature_dir: "literature/"
+  experiments_dir: "experiments/"
+  plans_dir: "docs/superpowers/plans/"
