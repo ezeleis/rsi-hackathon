@@ -87,27 +87,82 @@ def mean_kl(ps, qs) -> float:
     return float(np.mean([kl_divergence(p, q) for p, q in zip(ps, qs)]))
 
 
+_TOKEN_MARKERS = "\u2581\u0120"  # sentencepiece and BPE word-start markers
+_LEADING = "(\"'"
+_TRAILING = ".,:)\"'"
+
+
 def _fold(text: str) -> str:
+    """The comparison form of a token or of a listed surface form.
+
+    Strips whitespace, leading tokenizer markers, a leading ``(`` or quote and trailing
+    ``. , : ) " '``, then case-folds: ``"\u2581(a)."`` and ``" A"`` both become ``"a"``.
+    """
+    text = text.strip().lstrip(_TOKEN_MARKERS).strip()
+    text = text.lstrip(_LEADING).rstrip(_TRAILING)
     return text.strip().casefold()
 
 
-def option_probs(top_logprobs: list[dict], options: dict[str, list[str]]) -> dict[str, float]:
-    """Probability of each option at ONE token position, renormalised over the options."""
-    mass = {}
+def _option_masses(top_logprobs: list[dict], options: dict[str, list[str]]) -> dict[str, float]:
+    """Un-renormalised probability per option. Unusable entries are skipped."""
+    owner: dict[str, str] = {}
     for name, forms in options.items():
-        wanted = {_fold(form) for form in forms}
-        mass[name] = sum(math.exp(entry["logprob"]) for entry in top_logprobs if _fold(entry["token"]) in wanted)
+        for form in forms:
+            folded = _fold(form)
+            if not folded:
+                continue
+            if owner.setdefault(folded, name) != name:
+                raise ValueError(
+                    f"surface form {form!r} is listed under two options: {owner[folded]!r} and {name!r}"
+                )
+    mass = {name: 0.0 for name in options}
+    for entry in top_logprobs:
+        if not isinstance(entry, dict):
+            continue
+        token, logprob = entry.get("token"), entry.get("logprob")
+        if not isinstance(token, str):
+            continue
+        if isinstance(logprob, bool) or not isinstance(logprob, (int, float)) or math.isnan(logprob):
+            continue
+        name = owner.get(_fold(token))
+        if name is not None:
+            mass[name] += math.exp(logprob)
+    return mass
+
+
+def option_probs(top_logprobs: list[dict], options: dict[str, list[str]]) -> dict[str, float]:
+    """Probability of each option at ONE token position, renormalised over the options.
+
+    Tokens and listed forms are compared after ``_fold``. A form listed under two options
+    raises ``ValueError``; entries without a ``token`` or a numeric ``logprob`` are skipped.
+    Use ``option_mass`` to see how much probability the options held before renormalising.
+    """
+    mass = _option_masses(top_logprobs, options)
     total = sum(mass.values())
     if total <= 0:
         raise ValueError("none of the options appear in top_logprobs")
     return {name: value / total for name, value in mass.items()}
 
 
+def option_mass(top_logprobs: list[dict], options: dict[str, list[str]]) -> float:
+    """Total un-renormalised probability that fell on the listed options at ONE position.
+
+    A small value means the options were barely present among the top tokens, so the
+    renormalised ``option_probs`` at that position rest on little mass and should be flagged.
+    """
+    return float(sum(_option_masses(top_logprobs, options).values()))
+
+
 def half_life(rounds: list[float], values: list[float]) -> float | None:
-    """First linearly interpolated x where value <= values[0] / 2; None if never."""
+    """First linearly interpolated x where value <= values[0] / 2; None if never.
+
+    None as well when ``values[0] <= 0`` (half of nothing is not a decay) or any value is NaN.
+    """
     if len(rounds) != len(values):
         raise ValueError(f"length mismatch: {len(rounds)} != {len(values)}")
-    if not values:
+    if len(values) == 0:
+        return None
+    if any(math.isnan(value) for value in values) or values[0] <= 0:
         return None
     target = values[0] / 2
     for i, value in enumerate(values):
@@ -120,13 +175,21 @@ def half_life(rounds: list[float], values: list[float]) -> float | None:
 
 
 def logistic_crossing(xs: list[float], ps: list[float]) -> float | None:
-    """x where p = 0.5 for p = sigmoid(a + b*x) fitted by least squares on the logit; None if degenerate."""
+    """x where p = 0.5 for p = sigmoid(a + b*x) fitted by least squares on the logit.
+
+    None if the fit is degenerate or any input is NaN. The result is NOT limited to the
+    sampled range: when every p lies on one side of 0.5 the crossing is extrapolated beyond
+    min(xs)..max(xs). Callers must censor such values themselves.
+    """
     if len(xs) != len(ps):
         raise ValueError(f"length mismatch: {len(xs)} != {len(ps)}")
     if len(xs) < 2:
         return None
     x = np.asarray(xs, dtype=float)
-    p = np.clip(np.asarray(ps, dtype=float), 1e-4, 1 - 1e-4)
+    p = np.asarray(ps, dtype=float)
+    if np.isnan(x).any() or np.isnan(p).any():
+        return None
+    p = np.clip(p, 1e-4, 1 - 1e-4)
     y = np.log(p / (1 - p))
     dx = x - x.mean()
     sxx = float(np.sum(dx * dx))

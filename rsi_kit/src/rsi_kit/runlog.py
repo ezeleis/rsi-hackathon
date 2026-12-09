@@ -8,6 +8,7 @@ import os
 import pathlib
 import re
 import subprocess
+import uuid
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
@@ -58,6 +59,16 @@ def _write_json(path: pathlib.Path, obj) -> None:
     path.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def _write_json_atomic(path: pathlib.Path, obj) -> None:
+    """Write to a temp file beside the target, then move it into place: never a half file."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        _write_json(tmp, obj)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 class RunLog:
     def __init__(self, run_id: str, dir: pathlib.Path):
         self.run_id = run_id
@@ -72,6 +83,9 @@ class RunLog:
         if run_id is None:
             stamp = f"{created.strftime('%Y%m%dT%H%M%S')}{created.microsecond // 1000:03d}Z"
             run_id = _UNSAFE.sub("_", f"{stamp}-{project}-{condition}")
+        elif not run_id or "/" in run_id or "\\" in run_id or ".." in run_id:
+            # An explicit id is used as the folder name as given: it must stay inside runs_dir.
+            raise ValueError(f"run_id must not be empty or contain a path separator or '..': {run_id!r}")
         runs_dir.mkdir(parents=True, exist_ok=True)
         base, n = run_id, 1
         while True:
@@ -116,13 +130,14 @@ class RunLog:
         manifest = json.loads(path.read_text(encoding="utf-8"))
         manifest["status"] = status
         manifest["finished_at"] = _iso(_now())
-        _write_json(path, manifest)
+        _write_json_atomic(path, manifest)
 
 
 _ROUND_FILE = re.compile(r"round-(\d+)\.jsonl")
 
 
 def read_rounds(run_dir: pathlib.Path) -> dict[int, list[dict]]:
+    """Records per round. An unparseable LAST line of a file is skipped; elsewhere it raises."""
     rounds_dir = pathlib.Path(run_dir) / "rounds"
     if not rounds_dir.is_dir():
         return {}
@@ -132,17 +147,33 @@ def read_rounds(run_dir: pathlib.Path) -> dict[int, list[dict]]:
         if not match:
             continue
         with open(path, encoding="utf-8") as fh:
-            found[int(match.group(1))] = [json.loads(line) for line in fh if line.strip()]
+            lines = [line for line in fh.read().split("\n") if line.strip()]
+        records = []
+        for i, line in enumerate(lines):
+            try:
+                records.append(json.loads(line))
+            except ValueError:
+                if i == len(lines) - 1:
+                    break  # a torn last line: the writer was cut off or is mid-write
+                raise
+        found[int(match.group(1))] = records
     return dict(sorted(found.items()))
 
 
 def list_runs(runs_dir: pathlib.Path) -> list[dict]:
+    """Manifests sorted by creation time. A folder whose manifest cannot be read is skipped."""
     runs_dir = pathlib.Path(runs_dir)
     if not runs_dir.is_dir():
         return []
     manifests = []
     for child in runs_dir.iterdir():
         path = child / "manifest.json"
-        if path.is_file():
-            manifests.append(json.loads(path.read_text(encoding="utf-8")))
+        if not path.is_file():
+            continue
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(manifest, dict):
+            manifests.append(manifest)
     return sorted(manifests, key=lambda m: (m.get("created_at") or "", m.get("run_id") or ""))

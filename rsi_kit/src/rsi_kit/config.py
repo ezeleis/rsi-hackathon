@@ -64,15 +64,22 @@ class SpendPolicy:
 
 
 def load_policy(path: pathlib.Path | None = None) -> SpendPolicy:
-    """Read spend-policy.json. Missing keys raise: a broken policy must not look permissive."""
+    """Read spend-policy.json. Missing keys raise: a broken policy must not look permissive.
+
+    ``phase`` must be a non-negative JSON integer: ``true``, ``"1"``, ``1.0`` and ``-1`` are
+    rejected with ``ValueError``.
+    """
     if path is None:
         path = rsi_root() / POLICY_FILENAME
     raw = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    phase = raw["phase"]
+    if isinstance(phase, bool) or not isinstance(phase, int) or phase < 0:
+        raise ValueError(f"spend policy phase must be a non-negative integer, got {phase!r}")
     caps = raw["caps_usd"]
     ceiling = raw["price_ceiling_per_mtok"]
     return SpendPolicy(
         confirmed=raw["confirmed"] is True,
-        phase=int(raw["phase"]),
+        phase=phase,
         cap_total=float(caps["total"]),
         cap_phase1_total=float(caps["phase1_total"]),
         cap_phase1_per_project=float(caps["phase1_per_project"]),

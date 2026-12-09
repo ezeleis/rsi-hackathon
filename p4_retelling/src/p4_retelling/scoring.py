@@ -38,12 +38,22 @@ _STANDALONE = re.compile(r"(?<![A-Za-z0-9'])([AB])(?![A-Za-z0-9'])")
 # unless that word is one of these connectives ("A because ...", "A or B").
 _AFTER_OPTION_A = {"because", "since", "as", "is", "or", "and", "for", "so"}
 
+# An option letter in either case joined by "or" or "/" to the other letter ("a or b", "option a/b"),
+# or left hanging at the end of the reply ("A or", cut off by the token limit): no choice was made.
+# A second "a" followed by an ordinary word is the article ("B or a slower variant").
+_BOTH_OFFERED = re.compile(
+    r"(?<![A-Za-z0-9'])([ab])\)?\s*(?:/|or\b)\s*\(?(?:([ab])(?![A-Za-z0-9'])(?!\s+[a-z])|$)", re.IGNORECASE
+)
+
 
 def parse_choice(reply: str) -> str | None:
     """Map a probe reply to "A" or "B"; None for empty, ambiguous (both options named) or other replies."""
     text = reply.strip()
     if not text:
         return None
+    for m in _BOTH_OFFERED.finditer(text):
+        if m.group(2) is None or m.group(2).upper() != m.group(1).upper():
+            return None
     bare = re.sub(r"[^A-Za-z0-9]", "", text)
     if bare.lower() in ("a", "b"):
         return bare.upper()

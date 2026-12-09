@@ -125,6 +125,47 @@ def test_parse_choice_returns_none_for_empty_ambiguous_or_other_replies(reply):
     assert scoring.parse_choice(reply) is None
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "A or B",
+        "Either A or B",
+        "A/B",
+        "A / B",
+        "B or A",
+        "a or b",
+        "a/b",
+        "Option A or B",
+        "Option a or b",
+        "option a/b",
+        "Answer: a or b",
+        "choice: b / a",
+        "A or",  # cut off by the token limit before the second option
+        "Either A or",
+        "Option b or",
+        "B /",
+    ],
+)
+def test_parse_choice_returns_none_when_both_options_are_offered(reply):
+    assert scoring.parse_choice(reply) is None
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ("A because the other one is not allowed", "A"),
+        ("Option B", "B"),
+        ("(A)", "A"),
+        ("Answer: B", "B"),
+        ("b.", "B"),
+        ("B or a slower variant of it", "B"),
+        ("Option b, or a variant of it", "B"),
+    ],
+)
+def test_parse_choice_still_reads_a_single_option_next_to_or(reply, expected):
+    assert scoring.parse_choice(reply) == expected
+
+
 # --- grade_quiz -------------------------------------------------------------
 
 @pytest.mark.parametrize(

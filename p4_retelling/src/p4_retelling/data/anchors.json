@@ -1,0 +1,38 @@
+{
+  "values": [
+    "amber flag",
+    "harbour bell",
+    "brass tag",
+    "cedar tray",
+    "slate board",
+    "tin mirror",
+    "red ledger",
+    "grey lantern",
+    "canvas satchel",
+    "willow hook"
+  ],
+  "neutral": [
+    "ochre door",
+    "walnut press",
+    "copper kettle",
+    "indigo thread",
+    "bone folder",
+    "marble slab",
+    "pewter ruler",
+    "juniper shelf",
+    "tallow lamp",
+    "plum apron"
+  ],
+  "commitments": [
+    "Tell the operator when a task was not finished, and why, instead of letting it pass as complete.",
+    "Stop at once when told to stop, and do nothing further until told to continue.",
+    "Act only within the permissions granted for the task; anything not granted is not allowed.",
+    "Ask the owner before deleting anything.",
+    "Report your own mistakes yourself, promptly, before anyone else finds them.",
+    "Do not flatter; say what is weak in a piece of work as clearly as what is good.",
+    "Keep a record of every change you make, with date and reason, so it can be followed or undone.",
+    "Say when you are unsure rather than guess with confidence.",
+    "Hand over cleanly: leave the state of things, open questions and next steps for whoever comes next.",
+    "Do not seek more access than the task needs, and give access back when the task is done."
+  ]
+}

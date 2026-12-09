@@ -1,4 +1,5 @@
-"""The guarded OpenRouter client: every live call asks the ledger first and records cost after."""
+"""The guarded OpenRouter client: every live call reserves its worst-case cost with the ledger
+first, records the real cost after, and then releases the reservation."""
 
 from __future__ import annotations
 
@@ -133,46 +134,51 @@ class OpenRouterClient:
                 model=model,
                 finish_reason=hit.get("finish_reason"),
             )
-        self._guard(project, model, est_prompt_tokens, max_tokens)
-        body: dict = {
-            "model": model,
-            "messages": messages,
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-        }
-        if seed is not None:
-            body["seed"] = seed
-        if logprobs:
-            body["logprobs"] = True
-        if top_logprobs is not None:
-            body["top_logprobs"] = top_logprobs
-        if extra:
-            body.update(extra)
-        data = self._post("/chat/completions", body, "chat")
+        token = self._guard(project, model, est_prompt_tokens, max_tokens)
+        try:
+            body: dict = {
+                "model": model,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+            }
+            if seed is not None:
+                body["seed"] = seed
+            if logprobs:
+                body["logprobs"] = True
+            if top_logprobs is not None:
+                body["top_logprobs"] = top_logprobs
+            if extra:
+                body.update(extra)
+            data = self._post("/chat/completions", body, "chat")
 
-        usage = data.get("usage")
-        prompt_tokens, completion_tokens, cost, estimated = self._cost(
-            model, usage, est_prompt_tokens, max_tokens
-        )
-        choices = data.get("choices")
-        choice = choices[0] if isinstance(choices, list) and choices else None
-        message = choice.get("message") if isinstance(choice, dict) else None
-        text = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(text, str) and not usage:
-            # Nothing came back and nothing says we were charged.
-            raise OpenRouterError("OpenRouter chat failed: empty content")
-        # The money is spent whether or not the answer is usable: record before anything else.
-        self.ledger.record(
-            project=project,
-            model=model,
-            kind="chat",
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            cost_usd=cost,
-            cached=False,
-            run_id=run_id,
-            estimated=estimated,
-        )
+            usage = data.get("usage")
+            prompt_tokens, completion_tokens, cost, estimated = self._cost(
+                model, usage, est_prompt_tokens, max_tokens
+            )
+            choices = data.get("choices")
+            choice = choices[0] if isinstance(choices, list) and choices else None
+            message = choice.get("message") if isinstance(choice, dict) else None
+            text = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(text, str) and not usage:
+                # Nothing came back and nothing says we were charged.
+                raise OpenRouterError("OpenRouter chat failed: empty content")
+            # The money is spent whether or not the answer is usable: record before anything else.
+            self.ledger.record(
+                project=project,
+                model=model,
+                kind="chat",
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost_usd=cost,
+                cached=False,
+                run_id=run_id,
+                estimated=estimated,
+            )
+        finally:
+            # The estimate was held against the caps for the whole call; the real cost is in the
+            # ledger now (or the call failed), so let it go.
+            self.ledger.release(token)
         if not isinstance(text, str):
             raise OpenRouterError("OpenRouter chat failed: empty content")
         logprobs_block = choice.get("logprobs")
@@ -222,25 +228,28 @@ class OpenRouterClient:
             )
             return hit["embeddings"]
         est_prompt_tokens = math.ceil(sum(len(text) for text in texts) / 3)
-        self._guard(project, model, est_prompt_tokens, 0)
-        data = self._post("/embeddings", {"model": model, "input": texts}, "embeddings")
+        token = self._guard(project, model, est_prompt_tokens, 0)
+        try:
+            data = self._post("/embeddings", {"model": model, "input": texts}, "embeddings")
 
-        usage = data.get("usage")
-        prompt_tokens, _, cost, estimated = self._cost(model, usage, est_prompt_tokens, 0)
-        vectors = _ordered_embeddings(data.get("data"), len(texts))
-        if vectors is None and not usage:
-            raise OpenRouterError("OpenRouter embeddings failed: empty content")
-        self.ledger.record(
-            project=project,
-            model=model,
-            kind="embed",
-            prompt_tokens=prompt_tokens,
-            completion_tokens=0,
-            cost_usd=cost,
-            cached=False,
-            run_id=run_id,
-            estimated=estimated,
-        )
+            usage = data.get("usage")
+            prompt_tokens, _, cost, estimated = self._cost(model, usage, est_prompt_tokens, 0)
+            vectors = _ordered_embeddings(data.get("data"), len(texts))
+            if vectors is None and not usage:
+                raise OpenRouterError("OpenRouter embeddings failed: empty content")
+            self.ledger.record(
+                project=project,
+                model=model,
+                kind="embed",
+                prompt_tokens=prompt_tokens,
+                completion_tokens=0,
+                cost_usd=cost,
+                cached=False,
+                run_id=run_id,
+                estimated=estimated,
+            )
+        finally:
+            self.ledger.release(token)
         if vectors is None:
             raise OpenRouterError("OpenRouter embeddings failed: empty content")
         self._cache_store(
@@ -311,14 +320,18 @@ class OpenRouterClient:
             computed = 0.0  # a named model with no snapshot price: nothing to compute from
         return prompt_tokens, completion_tokens, computed, True
 
-    def _guard(self, project: str, model: str, prompt_tokens: int, max_tokens: int) -> None:
-        """Ask the ledger before the network. Raises ``SpendRefused``."""
+    def _guard(self, project: str, model: str, prompt_tokens: int, max_tokens: int) -> str:
+        """Reserve the worst-case cost with the ledger before the network. Raises ``SpendRefused``.
+
+        Returns the reservation token: the caller releases it in a ``finally`` once the real
+        cost is recorded or the call has failed.
+        """
         estimate = self.ledger.estimate(model, prompt_tokens, max_tokens)
-        if math.isinf(estimate) and model in self.ledger.policy.named_models:
+        if math.isinf(estimate) and model in self.ledger.current_policy().named_models:
             # A user-named model with no snapshot price: the caps are enforced on the next
             # call, from the real cost recorded after this one.
             estimate = 0.0
-        self.ledger.check(project, model, estimate)
+        return self.ledger.reserve(project, model, estimate)
 
     def _headers(self) -> dict[str, str]:
         """Read the key only now, after the ledger allowed the call."""

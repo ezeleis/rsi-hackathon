@@ -380,26 +380,40 @@ def test_cached_record_with_a_cost_is_rejected(tmp_path):
     assert not (tmp_path / "cost-ledger.jsonl").exists()
 
 
-def test_cached_line_with_a_cost_in_the_file_does_not_count(tmp_path):
+def test_cached_line_with_a_cost_in_the_file_counts_its_cost(tmp_path):
+    # Changed by review fix (e): a line marked cached that carries a cost is money, not a cache hit.
     path = tmp_path / "cost-ledger.jsonl"
     ledger = make_ledger(tmp_path)
     row = spend(ledger, 0.0, cached=True)
     path.write_text(json.dumps({**row, "cost_usd": 9.0}) + "\n", encoding="utf-8")
-    assert ledger.total() == 0.0
+    assert ledger.total() == 9.0
 
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -0.01])
-def test_record_rejects_cost_that_would_corrupt_totals(tmp_path, bad):
+def test_record_never_lets_a_bad_cost_corrupt_totals(tmp_path, bad):
+    # Changed by review fix I4: a paid record is no longer rejected (the money is spent); it is
+    # written with a null cost, which total() skips and counts as a bad line.
+    ledger = make_ledger(tmp_path)
+    row = spend(ledger, bad)
+    assert row["cost_usd"] is None
+    assert ledger.total() == 0.0
+    assert ledger.bad_lines == 1
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -0.01])
+def test_cached_record_rejects_cost_that_would_corrupt_totals(tmp_path, bad):
     ledger = make_ledger(tmp_path)
     with pytest.raises(ValueError):
-        spend(ledger, bad)
+        spend(ledger, bad, cached=True)
     assert ledger.total() == 0.0
 
 
-def test_record_rejects_unknown_kind(tmp_path):
+def test_cached_record_rejects_unknown_kind(tmp_path):
+    # Changed by review fix I4: only a cache hit (nothing spent) is still rejected; a paid record
+    # with an unknown kind is written with a note (see test_ledger_hardening.py).
     ledger = make_ledger(tmp_path)
     with pytest.raises(ValueError):
-        spend(ledger, 0.1, kind="image")
+        spend(ledger, 0.0, kind="image", cached=True)
 
 
 def test_record_requires_keyword_arguments(tmp_path):
