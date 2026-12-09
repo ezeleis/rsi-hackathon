@@ -1,0 +1,2 @@
+# raw data is ignored by the workspace .gitignore (**/data/raw/); the built splits are ignored here
+data/processed/

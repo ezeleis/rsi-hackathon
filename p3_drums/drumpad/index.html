@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Drum pad</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font-family: system-ui, "Segoe UI", Arial, sans-serif; margin: 24px auto; max-width: 980px;
+         padding: 0 16px; color: #1b1b1b; background: #f6f6f4; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p { margin: 6px 0; }
+  .limits { background: #fff4d6; border: 1px solid #e0c060; padding: 6px 10px; border-radius: 4px; font-size: 14px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 16px 0 10px; }
+  .controls label { font-size: 15px; }
+  input[type=number] { width: 70px; font-size: 16px; padding: 4px; }
+  button { font-size: 16px; padding: 7px 16px; border: 1px solid #777; border-radius: 4px; background: #fff; cursor: pointer; }
+  button:disabled { color: #aaa; border-color: #ccc; cursor: default; }
+  #recBtn.on { background: #c62828; color: #fff; border-color: #8e0000; }
+  #indicator { display: flex; align-items: center; gap: 12px; min-height: 40px; font-size: 18px; margin: 6px 0 14px; }
+  .dot { display: inline-block; width: 22px; height: 22px; border-radius: 50%; background: #d0d0d0; margin-right: 6px; }
+  .dot.on { background: #2e7d32; }
+  .dot.on.countin { background: #ef6c00; }
+  .rowlabel { font-size: 13px; color: #555; margin: 10px 0 4px; }
+  .row { display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px; }
+  .row.ghost { margin-right: 22px; }
+  .row.home { margin-left: 22px; }
+  .pad { border: 1px solid #888; border-radius: 6px; background: #fff; padding: 8px 2px; text-align: center;
+         user-select: none; cursor: pointer; touch-action: manipulation; }
+  .pad .key { font-size: 24px; font-weight: 700; display: block; }
+  .pad .name { font-size: 12px; display: block; }
+  .pad.ghost { background: #eef1f5; }
+  .pad.ghost .key { font-size: 18px; font-weight: 600; }
+  .pad.hit { background: #ffb300; border-color: #b26a00; }
+  #status { font-size: 15px; margin: 14px 0 4px; min-height: 20px; }
+  #log { font-family: Consolas, monospace; font-size: 13px; color: #444; white-space: pre; min-height: 18px; }
+</style>
+</head>
+<body>
+<h1>Drum pad</h1>
+<p>Play with the keyboard or click the pads. Home row = velocity 100, row above = velocity 50 (ghost notes).</p>
+<p class="limits"><b>Limits:</b> only two fixed velocity levels (100 and 50), and keyboard timing has a jitter of several milliseconds &mdash; this is not a substitute for a real kit or MIDI controller.</p>
+
+<div class="controls">
+  <label>BPM <input id="bpm" type="number" min="50" max="200" step="1" value="100"></label>
+  <span>4/4, one-bar count-in</span>
+  <label><input id="clickOn" type="checkbox" checked> click while recording</label>
+  <button id="recBtn">Record</button>
+  <button id="stopBtn" disabled>Stop</button>
+  <button id="clearBtn">Clear</button>
+  <button id="exportBtn">Export</button>
+</div>
+
+<div id="indicator">
+  <span id="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span></span>
+  <span id="barbeat">Idle</span>
+</div>
+
+<div class="rowlabel">Ghost notes &mdash; velocity 50</div>
+<div class="row ghost" id="rowGhost"></div>
+<div class="rowlabel">Normal hits &mdash; velocity 100</div>
+<div class="row home" id="rowHome"></div>
+
+<div id="status"></div>
+<div id="log"></div>
+
+<script>
+"use strict";
+
+// BEGIN buildMidi
+function buildMidi(events, bpm) {
+  // Pure function: events = [{pitch, velocity, t_ms}], returns a Uint8Array holding a
+  // Standard MIDI File (format 0, 480 ticks per quarter note, 4/4, channel 10).
+  // t_ms is measured from beat 1 of bar 1; negative times are clamped to tick 0.
+  // Two events with the same pitch on the same tick are merged (loudest wins).
+  // A note is cut short if the same pitch is hit again before its 60 ticks are over.
+  var PPQ = 480, NOTE_TICKS = 60;
+  bpm = Number(bpm);
+  if (!isFinite(bpm) || bpm <= 0) throw new Error("buildMidi: bpm must be a positive number");
+  var usPerQuarter = Math.round(60000000 / bpm);
+  if (usPerQuarter > 0xFFFFFF) usPerQuarter = 0xFFFFFF;
+  if (usPerQuarter < 1) usPerQuarter = 1;
+
+  function clampInt(v, lo, hi) {
+    v = Math.round(Number(v));
+    if (!isFinite(v)) v = lo;
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+  function vlq(n) {
+    var out = [n & 0x7F];
+    n = Math.floor(n / 128);
+    while (n > 0) { out.unshift((n & 0x7F) | 0x80); n = Math.floor(n / 128); }
+    return out;
+  }
+
+  // 1. convert to ticks, merge same pitch + same tick
+  var byKey = {};
+  var list = events || [];
+  for (var i = 0; i < list.length; i++) {
+    var e = list[i];
+    var tick = Math.round(Number(e.t_ms) * bpm * PPQ / 60000);
+    if (!isFinite(tick) || tick < 0) tick = 0;
+    var pitch = clampInt(e.pitch, 0, 127);
+    var vel = clampInt(e.velocity, 1, 127);
+    var key = tick + ":" + pitch;
+    if (!byKey[key] || byKey[key].vel < vel) byKey[key] = { tick: tick, pitch: pitch, vel: vel };
+  }
+  var notes = Object.keys(byKey).map(function (k) { return byKey[k]; });
+  notes.sort(function (a, b) { return a.tick - b.tick || a.pitch - b.pitch; });
+
+  // 2. note-ons and note-offs (off = on + 60 ticks, or earlier if the pitch is re-hit)
+  var msgs = [];
+  var lastOfPitch = {};
+  for (var j = 0; j < notes.length; j++) {
+    var n = notes[j];
+    var prev = lastOfPitch[n.pitch];
+    if (prev && prev.tick > n.tick) prev.tick = n.tick;
+    var off = { tick: n.tick + NOTE_TICKS, order: 0, pitch: n.pitch, bytes: [0x89, n.pitch, 0x00] };
+    msgs.push({ tick: n.tick, order: 1, pitch: n.pitch, bytes: [0x99, n.pitch, n.vel] });
+    msgs.push(off);
+    lastOfPitch[n.pitch] = off;
+  }
+  // same tick: note-offs first, then by pitch (fully deterministic)
+  msgs.sort(function (a, b) { return a.tick - b.tick || a.order - b.order || a.pitch - b.pitch; });
+
+  // 3. track data
+  var trk = [];
+  trk.push(0x00, 0xFF, 0x51, 0x03, (usPerQuarter >> 16) & 0xFF, (usPerQuarter >> 8) & 0xFF, usPerQuarter & 0xFF);
+  trk.push(0x00, 0xFF, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08); // 4/4, 24 clocks per click, 8 32nds per quarter
+  var now = 0;
+  for (var m = 0; m < msgs.length; m++) {
+    var d = vlq(msgs[m].tick - now);
+    for (var q = 0; q < d.length; q++) trk.push(d[q]);
+    trk.push(msgs[m].bytes[0], msgs[m].bytes[1], msgs[m].bytes[2]);
+    now = msgs[m].tick;
+  }
+  trk.push(0x00, 0xFF, 0x2F, 0x00); // end of track
+
+  var len = trk.length;
+  var head = [
+    0x4D, 0x54, 0x68, 0x64, 0x00, 0x00, 0x00, 0x06,   // "MThd", length 6
+    0x00, 0x00,                                       // format 0
+    0x00, 0x01,                                       // one track
+    (PPQ >> 8) & 0xFF, PPQ & 0xFF,                    // division: 480
+    0x4D, 0x54, 0x72, 0x6B,                           // "MTrk"
+    (len >>> 24) & 0xFF, (len >>> 16) & 0xFF, (len >>> 8) & 0xFF, len & 0xFF
+  ];
+  var out = new Uint8Array(head.length + len);
+  out.set(head, 0);
+  out.set(trk, head.length);
+  return out;
+}
+// END buildMidi
+
+// ---------------------------------------------------------------- voices
+var VOICES = [
+  { id: "kick",       name: "Kick",       pitch: 36 },
+  { id: "snare",      name: "Snare",      pitch: 38 },
+  { id: "closed_hat", name: "Closed hat", pitch: 42 },
+  { id: "open_hat",   name: "Open hat",   pitch: 46 },
+  { id: "low_tom",    name: "Low tom",    pitch: 43 },
+  { id: "mid_tom",    name: "Mid tom",    pitch: 47 },
+  { id: "high_tom",   name: "High tom",   pitch: 50 },
+  { id: "crash",      name: "Crash",      pitch: 49 },
+  { id: "ride",       name: "Ride",       pitch: 51 }
+];
+var HOME_KEYS  = ["A", "S", "D", "F", "G", "H", "J", "K", "L"];   // velocity 100
+var GHOST_KEYS = ["Q", "W", "E", "R", "T", "Y", "U", "I", "O"];   // velocity 50
+var VEL_HOME = 100, VEL_GHOST = 50;
+var EARLY_GRACE_MS = 100; // a hit up to 100 ms before beat 1 is kept (negative t_ms)
+
+var KEYMAP = {};  // event.code -> {voice, velocity}
+var PADS = {};    // "voice:velocity" -> element
+function buildPads() {
+  [[GHOST_KEYS, VEL_GHOST, "rowGhost", "pad ghost"], [HOME_KEYS, VEL_HOME, "rowHome", "pad"]].forEach(function (r) {
+    var row = document.getElementById(r[2]);
+    r[0].forEach(function (k, i) {
+      KEYMAP["Key" + k] = { voice: i, velocity: r[1] };
+      var el = document.createElement("div");
+      el.className = r[3];
+      el.innerHTML = '<span class="key">' + k + '</span><span class="name">' + VOICES[i].name + "</span>";
+      el.addEventListener("pointerdown", function (ev) {
+        ev.preventDefault();
+        hit(i, r[1], eventTime(ev));
+      });
+      row.appendChild(el);
+      PADS[i + ":" + r[1]] = el;
+    });
+  });
+}
+
+// ---------------------------------------------------------------- audio
+var ctx = null, master = null, noiseBuf = null, openHatGain = null;
+
+function ensureAudio() {
+  if (!ctx) {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    ctx = new AC({ latencyHint: "interactive" });
+    var comp = ctx.createDynamicsCompressor();
+    master = ctx.createGain();
+    master.gain.value = 0.9;
+    master.connect(comp);
+    comp.connect(ctx.destination);
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    var d = noiseBuf.getChannelData(0);
+    for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  if (ctx.state !== "running") ctx.resume();
+  return ctx;
+}
+
+function envGain(t, peak, decay) {
+  var g = ctx.createGain();
+  g.gain.setValueAtTime(Math.max(peak, 0.0002), t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+  g.connect(master);
+  return g;
+}
+function tone(t, type, f0, f1, sweep, peak, decay) {
+  var o = ctx.createOscillator();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + sweep);
+  o.connect(envGain(t, peak, decay));
+  o.start(t);
+  o.stop(t + decay + 0.02);
+}
+function noise(t, filterType, freq, q, peak, decay) {
+  var s = ctx.createBufferSource();
+  s.buffer = noiseBuf;
+  s.loop = true;
+  var f = ctx.createBiquadFilter();
+  f.type = filterType;
+  f.frequency.value = freq;
+  f.Q.value = q;
+  var g = envGain(t, peak, decay);
+  s.connect(f);
+  f.connect(g);
+  s.start(t, Math.random());
+  s.stop(t + decay + 0.02);
+  return g;
+}
+function chokeOpenHat(t) {
+  if (openHatGain) {
+    try {
+      openHatGain.gain.cancelScheduledValues(t);
+      openHatGain.gain.setTargetAtTime(0.0001, t, 0.01);
+    } catch (e) { /* ignore */ }
+    openHatGain = null;
+  }
+}
+function playVoice(voiceIdx, velocity) {
+  ensureAudio();
+  var t = ctx.currentTime;
+  var a = Math.pow(velocity / 127, 2); // velocity 100 -> 0.62, velocity 50 -> 0.155
+  switch (VOICES[voiceIdx].id) {
+    case "kick":
+      tone(t, "sine", 150, 45, 0.12, a * 1.0, 0.38);
+      noise(t, "lowpass", 2500, 0.7, a * 0.25, 0.02);
+      break;
+    case "snare":
+      noise(t, "highpass", 1200, 0.7, a * 0.8, 0.2);
+      tone(t, "triangle", 210, 160, 0.06, a * 0.6, 0.12);
+      break;
+    case "closed_hat":
+      chokeOpenHat(t);
+      noise(t, "highpass", 7500, 0.9, a * 0.6, 0.05);
+      break;
+    case "open_hat":
+      chokeOpenHat(t);
+      openHatGain = noise(t, "highpass", 7000, 0.9, a * 0.55, 0.45);
+      break;
+    case "low_tom":
+      tone(t, "sine", 130, 85, 0.2, a * 0.9, 0.38);
+      break;
+    case "mid_tom":
+      tone(t, "sine", 185, 125, 0.18, a * 0.9, 0.32);
+      break;
+    case "high_tom":
+      tone(t, "sine", 260, 180, 0.15, a * 0.9, 0.27);
+      break;
+    case "crash":
+      noise(t, "highpass", 3500, 0.5, a * 0.7, 1.4);
+      noise(t, "bandpass", 6000, 1.5, a * 0.4, 0.5);
+      break;
+    case "ride":
+      noise(t, "bandpass", 8500, 2.5, a * 0.35, 0.7);
+      tone(t, "sine", 5300, 5300, 0, a * 0.10, 0.6);
+      tone(t, "sine", 7900, 7900, 0, a * 0.06, 0.4);
+      noise(t, "highpass", 9000, 0.7, a * 0.4, 0.03);
+      break;
+  }
+}
+function scheduleClick(t, accent) {
+  var o = ctx.createOscillator();
+  o.type = "sine";
+  o.frequency.value = accent ? 1600 : 1000;
+  var g = ctx.createGain();
+  g.gain.setValueAtTime(accent ? 0.5 : 0.3, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
+  o.connect(g);
+  g.connect(master);
+  o.start(t);
+  o.stop(t + 0.06);
+}
+
+// ---------------------------------------------------------------- state
+var state = {
+  recording: false,
+  bpm: 100,            // BPM of the current take (fixed when Record is pressed)
+  events: [],          // [{voice, velocity, t_ms}]
+  perfFirstBeat: 0,    // performance.now() time of beat 1 after the count-in
+  audioStart: 0,       // AudioContext time of the first count-in click
+  nextClick: 0,        // index of the next click to schedule (0..3 = count-in)
+  timer: null,
+  sync: "",
+  exported: true,
+  take: 0
+};
+var $ = function (id) { return document.getElementById(id); };
+
+function readBpm() {
+  var v = Math.round(Number($("bpm").value));
+  if (!isFinite(v)) v = 100;
+  v = Math.min(200, Math.max(50, v));
+  $("bpm").value = v;
+  return v;
+}
+function eventTime(ev) {
+  // event.timeStamp is on the performance.now() clock in Chrome/Edge and is taken when the
+  // input arrived, so it is slightly better than calling performance.now() in the handler.
+  var now = performance.now();
+  var ts = ev && ev.timeStamp;
+  return (typeof ts === "number" && ts > 0 && ts <= now && now - ts < 250) ? ts : now;
+}
+function audioToPerf(tAudio) {
+  // performance.now() time at which AudioContext time tAudio is actually heard
+  try {
+    if (ctx.getOutputTimestamp) {
+      var o = ctx.getOutputTimestamp();
+      if (o && o.contextTime > 0 && o.performanceTime > 0) {
+        state.sync = "getOutputTimestamp";
+        return o.performanceTime + (tAudio - o.contextTime) * 1000;
+      }
+    }
+  } catch (e) { /* fall through */ }
+  state.sync = "currentTime+latency";
+  var lat = ctx.outputLatency || ctx.baseLatency || 0;
+  return performance.now() + (tAudio - ctx.currentTime + lat) * 1000;
+}
+
+function hit(voiceIdx, velocity, tPerf) {
+  playVoice(voiceIdx, velocity);
+  flash(voiceIdx, velocity);
+  if (state.recording) {
+    var t = tPerf - state.perfFirstBeat;
+    if (t >= -EARLY_GRACE_MS) {
+      state.events.push({ voice: VOICES[voiceIdx].id, velocity: velocity, t_ms: Math.round(t * 1000) / 1000 });
+      state.exported = false;
+      showLog();
+    }
+  }
+}
+function flash(voiceIdx, velocity) {
+  var el = PADS[voiceIdx + ":" + velocity];
+  if (!el) return;
+  el.classList.add("hit");
+  clearTimeout(el._t);
+  el._t = setTimeout(function () { el.classList.remove("hit"); }, 110);
+}
+
+function onKeyDown(ev) {
+  if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  var m = KEYMAP[ev.code];
+  if (!m) return;
+  ev.preventDefault();
+  hit(m.voice, m.velocity, eventTime(ev));
+}
+
+// ---------------------------------------------------------------- transport
+function schedulerTick() {
+  var beatSec = 60 / state.bpm;
+  while (state.audioStart + state.nextClick * beatSec < ctx.currentTime + 0.15) {
+    var k = state.nextClick;
+    if (k < 4 || $("clickOn").checked) scheduleClick(state.audioStart + k * beatSec, k % 4 === 0);
+    state.nextClick++;
+  }
+  drawIndicator(); // driven by the timer (not requestAnimationFrame) so it never stalls
+}
+function drawIndicator() {
+  if (!state.recording) return;
+  var beatMs = 60000 / state.bpm;
+  var b = Math.floor((performance.now() - state.perfFirstBeat) / beatMs);
+  var dots = $("dots").children, beatInBar, text, countin = b < 0;
+  if (b < -4) { beatInBar = -1; text = "Get ready…"; }
+  else if (countin) { beatInBar = b + 4; text = "Count-in " + (beatInBar + 1); }
+  else { beatInBar = b % 4; text = "REC  bar " + (Math.floor(b / 4) + 1) + "  beat " + (beatInBar + 1); }
+  for (var i = 0; i < 4; i++) dots[i].className = "dot" + (i === beatInBar ? " on" : "") + (countin ? " countin" : "");
+  $("barbeat").textContent = text;
+}
+function startRecording() {
+  if (state.recording) return;
+  if (state.events.length && !state.exported &&
+      !window.confirm("Recording replaces the current take (" + state.events.length + " events, not exported). Continue?")) return;
+  ensureAudio();
+  var go = function () {
+    state.bpm = readBpm();
+    state.events = [];
+    state.exported = true;
+    var beatSec = 60 / state.bpm;
+    state.audioStart = ctx.currentTime + 0.2;
+    state.perfFirstBeat = audioToPerf(state.audioStart + 4 * beatSec);
+    state.nextClick = 0;
+    state.recording = true;
+    setUi();
+    showLog();
+    setStatus("Recording at " + state.bpm + " BPM. Start playing on beat 1 after the four count-in clicks.");
+    schedulerTick();
+    state.timer = setInterval(schedulerTick, 25);
+  };
+  if (ctx.state === "running") go(); else ctx.resume().then(go, go);
+}
+function stopRecording() {
+  if (!state.recording) return;
+  state.recording = false;
+  clearInterval(state.timer);
+  var dots = $("dots").children;
+  for (var i = 0; i < 4; i++) dots[i].className = "dot";
+  $("barbeat").textContent = "Stopped";
+  setUi();
+  setStatus("Stopped. " + state.events.length + " events recorded at " + state.bpm + " BPM. Press Export to save.");
+}
+function clearTake() {
+  if (state.recording) stopRecording();
+  state.events = [];
+  state.exported = true;
+  $("barbeat").textContent = "Idle";
+  showLog();
+  setStatus("Cleared.");
+}
+
+// ---------------------------------------------------------------- export
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+function takeBaseName(take, d) {
+  d = d || new Date();
+  return "drumpad-" + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + "-take" + pad2(take);
+}
+function midiEvents(events) {
+  var pitchOf = {};
+  VOICES.forEach(function (v) { pitchOf[v.id] = v.pitch; });
+  return events.map(function (e) { return { pitch: pitchOf[e.voice], velocity: e.velocity, t_ms: e.t_ms }; });
+}
+function takeJson(events, bpm) {
+  var pitches = {};
+  VOICES.forEach(function (v) { pitches[v.id] = v.pitch; });
+  return JSON.stringify({
+    bpm: bpm,
+    time_signature: "4/4",
+    t_ms_origin: "beat 1 of bar 1 (first beat after the count-in)",
+    clock: "performance.now / event.timeStamp; audio sync via " + (state.sync || "n/a"),
+    pitches: pitches,
+    events: events.map(function (e) { return { voice: e.voice, velocity: e.velocity, t_ms: e.t_ms }; })
+  }, null, 1);
+}
+function download(data, name, mime) {
+  var url = URL.createObjectURL(new Blob([data], { type: mime }));
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+}
+function exportTake() {
+  if (state.recording) stopRecording();
+  state.take++;
+  var base = takeBaseName(state.take);
+  download(buildMidi(midiEvents(state.events), state.bpm), base + ".mid", "audio/midi");
+  // small gap so the browser treats the second file as a separate download
+  var json = takeJson(state.events, state.bpm);
+  setTimeout(function () { download(json, base + ".json", "application/json"); }, 300);
+  state.exported = true;
+  setStatus("Exported " + base + ".mid and " + base + ".json (" + state.events.length + " events, " + state.bpm +
+            " BPM). If only one file arrived, allow multiple downloads in the browser prompt.");
+}
+
+// ---------------------------------------------------------------- ui
+function setStatus(s) { $("status").textContent = s; }
+function showLog() {
+  var n = state.events.length;
+  var last = state.events.slice(-6).map(function (e) {
+    return e.t_ms.toFixed(0) + " ms  " + e.voice + "  v" + e.velocity;
+  });
+  $("log").textContent = n ? ("Events: " + n + "\n" + last.join("\n")) : "Events: 0";
+}
+function setUi() {
+  $("recBtn").disabled = state.recording;
+  $("recBtn").classList.toggle("on", state.recording);
+  $("stopBtn").disabled = !state.recording;
+  $("bpm").disabled = state.recording;
+}
+
+if (typeof document !== "undefined") {
+  buildPads();
+  showLog();
+  setStatus("Press any mapped key or pad to start the audio.");
+  window.addEventListener("keydown", onKeyDown);
+  $("recBtn").addEventListener("click", function () { this.blur(); startRecording(); });
+  $("stopBtn").addEventListener("click", function () { this.blur(); stopRecording(); });
+  $("clearBtn").addEventListener("click", function () { this.blur(); clearTake(); });
+  $("exportBtn").addEventListener("click", function () { this.blur(); exportTake(); });
+  $("bpm").addEventListener("change", readBpm);
+}
+</script>
+</body>
+</html>
