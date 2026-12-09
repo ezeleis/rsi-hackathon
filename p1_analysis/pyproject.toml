@@ -1,0 +1,16 @@
+[project]
+name = "p1-analysis"
+version = "0.1.0"
+description = "Project 1: aggregation of the seven-coaches grid (tables with bootstrap intervals, control comparison, probe drift, figure)."
+requires-python = ">=3.12,<3.13"
+dependencies = ["rsi-kit", "numpy>=2"]
+
+[tool.uv.sources]
+rsi-kit = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/p1_analysis"]
