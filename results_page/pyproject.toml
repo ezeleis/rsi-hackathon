@@ -3,7 +3,10 @@ name = "results-page"
 version = "0.1.0"
 description = "One self-contained results page built from each project's aggregation output."
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = ["rsi-kit"]
+
+[tool.uv.sources]
+rsi-kit = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

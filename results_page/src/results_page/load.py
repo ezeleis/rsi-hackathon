@@ -1,4 +1,5 @@
-"""Read the inputs of the page: aggregation files, the cost ledger, hand-written findings.
+"""Read the inputs of the page: aggregation files, the cost ledger, hand-written findings and,
+when asked for, the OpenRouter credit.
 
 Nothing here raises on a missing or damaged input. A project whose file cannot be used is
 returned with status ``none`` and a note that says why, and the page shows that note.
@@ -12,6 +13,7 @@ rather hide a real result than present a pipeline check as one.
 
 from __future__ import annotations
 
+import datetime
 import json
 import math
 import pathlib
@@ -104,6 +106,35 @@ def spend_to_date(ledger_path) -> dict:
         else:
             result["bad_lines"] += 1
     return result
+
+
+def openrouter_credit(fetch=None) -> dict:
+    """The OpenRouter balance as it is right now, for the credit line of the page. Never raises.
+
+    The balance is read through ``rsi_kit.credits``, which is imported only here: a build that
+    does not ask for the credit needs neither that package, the network nor the API key.
+    ``fetch`` takes no arguments and returns a ``rsi_kit.credits.Credit``; tests inject it.
+
+        read:     {"ok": True, "source", "bought", "used", "remaining", "read_at"}
+        not read: {"ok": False, "note", "read_at"}
+
+    ``read_at`` is local time, in the format of the page's "Built" stamp. The note holds no key
+    and no web address: a ``CreditError`` message is written to be shown, and any other error
+    is reduced to the name of its type.
+    """
+    read_at = datetime.datetime.now().strftime("%d %B %Y, %H:%M").lstrip("0")
+    try:
+        from rsi_kit.credits import CreditError, fetch_credit
+    except ImportError:
+        return {"ok": False, "note": "the rsi_kit package is not installed for this build", "read_at": read_at}
+    try:
+        credit = (fetch or fetch_credit)()
+        return {"ok": True, "source": credit.source, "bought": credit.bought_usd, "used": credit.used_usd,
+                "remaining": credit.remaining_usd, "read_at": read_at}
+    except CreditError as error:
+        return {"ok": False, "note": str(error), "read_at": read_at}
+    except Exception as error:  # noqa: BLE001  (a failed balance check must become a note, not a failed build)
+        return {"ok": False, "note": f"unexpected error ({type(error).__name__})", "read_at": read_at}
 
 
 def read_findings(findings_dir, key: str) -> str | None:

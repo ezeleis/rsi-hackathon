@@ -2,11 +2,15 @@
 
     uv run --package results-page python -m results_page.build
         [--p1 DIR_OR_FILE] [--p2 DIR_OR_FILE] [--p4 DIR_OR_FILE] [--p5c DIR_OR_FILE]
-        [--findings DIR] [--ledger FILE] [--out results.html]
+        [--findings DIR] [--ledger FILE] [--credit] [--out results.html]
 
 The defaults are the fake dry-run outputs, so the page can be built before any real run; point
 an argument at a real-run folder (or its aggregation file) to replace that project's numbers.
 A missing or damaged input gives a "no data yet" section. Prints the path of the page.
+
+``--credit`` reads the OpenRouter balance once, during the build, and shows it under the spend
+line with the time it was read. It uses the network and the API key, calls no model and costs
+nothing. Without it the build stays offline and the page has no credit line.
 """
 
 from __future__ import annotations
@@ -16,7 +20,7 @@ import datetime
 import pathlib
 import sys
 
-from results_page.load import load_project, read_findings, spend_to_date
+from results_page.load import load_project, openrouter_credit, read_findings, spend_to_date
 from results_page.render import render_page
 from results_page.sections import KEYS, build_section
 
@@ -39,6 +43,9 @@ def parser() -> argparse.ArgumentParser:
                    help="folder with optional hand-written <project>.md files, shown only beside real data")
     p.add_argument("--ledger", type=pathlib.Path, default=ROOT / "cost-ledger.jsonl", metavar="FILE",
                    help="cost ledger whose cost_usd values are summed for the spend line")
+    p.add_argument("--credit", action="store_true",
+                   help="read the OpenRouter balance once and show it on the page (uses the network and the API "
+                        "key; calls no model and costs nothing)")
     p.add_argument("--out", type=pathlib.Path, default=ROOT / "results.html", metavar="FILE")
     return p
 
@@ -62,8 +69,11 @@ def main(argv: list[str] | None = None) -> int:
             section["source"] = _shown(pathlib.Path(section["source"]))
         sections.append(section)
         findings[key] = read_findings(args.findings, key)
+    credit = openrouter_credit() if args.credit else None
+    if credit is not None and credit.get("ok") is not True:
+        print(f"OpenRouter credit not read: {credit.get('note')}", file=sys.stderr)  # the page says so too
     generated = datetime.datetime.now().strftime("%d %B %Y, %H:%M").lstrip("0")
-    page = render_page(sections, spend_to_date(args.ledger), findings, generated=generated)
+    page = render_page(sections, spend_to_date(args.ledger), findings, generated=generated, credit=credit)
     out = args.out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page, encoding="utf-8", newline="\n")

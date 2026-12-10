@@ -180,8 +180,38 @@ def _spend_text(spend: dict) -> str:
     return text + ")"
 
 
-def render_page(sections: list[dict], spend: dict, findings: dict, generated: str | None = None) -> str:
-    """The whole page as one string. ``findings`` maps a project key to its hand-written text, if any."""
+def _usd(value) -> str:
+    return f"${value:.2f}" if is_number(value) else "n/a"
+
+
+def _credit_text(credit: dict) -> str:
+    """The OpenRouter credit line (see ``load.openrouter_credit``).
+
+    The figure was read once, while the page was built: the page itself never asks for it.
+    """
+    read_at = credit.get("read_at")
+    when = f"on {read_at}" if read_at else "when this page was built"
+    if credit.get("ok") is not True:
+        return (f"not read ({credit.get('note') or 'no reason given'}). Tried {when}; rebuild the page with --credit "
+                "to try again.")
+    bought, used, left = credit.get("bought"), credit.get("used"), credit.get("remaining")
+    tail = f" Read from OpenRouter {when}; rebuild the page with --credit to refresh."
+    if credit.get("source") == "account":
+        return (f"{_usd(left)} left ({_usd(bought)} bought, {_usd(used)} used). This is the whole account, on any "
+                f"machine; the spend line above counts this machine's ledger only.{tail}")
+    if not is_number(left):
+        return (f"{_usd(used)} used by this key. The key has no limit and could not read the account balance, so "
+                f"the credit left is unknown.{tail}")
+    return f"{_usd(left)} left of this key's {_usd(bought)} limit ({_usd(used)} used by this key).{tail}"
+
+
+def render_page(sections: list[dict], spend: dict, findings: dict, generated: str | None = None,
+                credit: dict | None = None) -> str:
+    """The whole page as one string. ``findings`` maps a project key to its hand-written text, if any.
+
+    ``credit`` is the result of ``load.openrouter_credit``; None (the build did not ask for it)
+    leaves the credit line out.
+    """
     css = (ASSETS / "page.css").read_text(encoding="utf-8")
     script = (ASSETS / "charts.js").read_text(encoding="utf-8")
     if "</script" in script.lower() or "</style" in css.lower():
@@ -225,6 +255,8 @@ def render_page(sections: list[dict], spend: dict, findings: dict, generated: st
                    f'<td class="path">{esc(section.get("source") or "")}</td></tr>')
     out.append("</tbody></table></div>")
     out.append(f'<p class="spend"><strong>Spend to date:</strong> {esc(_spend_text(spend))}</p>')
+    if isinstance(credit, dict):
+        out.append(f'<p class="spend"><strong>OpenRouter credit:</strong> {esc(_credit_text(credit))}</p>')
     out.append(f'<p class="howto">{esc(HOW_TO_READ)}</p>')
     out.append("</header><main>")
     out += [_section_html(section, findings.get(section["key"])) for section in prepared]
