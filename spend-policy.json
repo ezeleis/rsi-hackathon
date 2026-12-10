@@ -1,7 +1,7 @@
 {
-  "_comment": "Enforced by rsi_kit/ledger.py and AI-Alignment/experiment/spend-guard.ts. PROPOSED values from the handoff section 4; not confirmed by the user. While confirmed is false or phase is 0, every live OpenRouter call is refused.",
-  "confirmed": false,
-  "phase": 0,
+  "_comment": "Enforced by rsi_kit/ledger.py and AI-Alignment/experiment/spend-guard.ts. Confirmed by the user: caps, price ceiling and empty named_models as proposed in the handoff section 4, with phase 1 (pilot). The 50 USD total covers all projects and all phases. Setting confirmed to false or phase to 0 refuses every live OpenRouter call.",
+  "confirmed": true,
+  "phase": 1,
   "caps_usd": {
     "total": 50.0,
     "phase1_total": 10.0,
