@@ -1,0 +1,75 @@
+"""Build results.html from the aggregation outputs on disk.
+
+    uv run --package results-page python -m results_page.build
+        [--p1 DIR_OR_FILE] [--p2 DIR_OR_FILE] [--p4 DIR_OR_FILE] [--p5c DIR_OR_FILE]
+        [--findings DIR] [--ledger FILE] [--out results.html]
+
+The defaults are the fake dry-run outputs, so the page can be built before any real run; point
+an argument at a real-run folder (or its aggregation file) to replace that project's numbers.
+A missing or damaged input gives a "no data yet" section. Prints the path of the page.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import pathlib
+import sys
+
+from results_page.load import load_project, read_findings, spend_to_date
+from results_page.render import render_page
+from results_page.sections import KEYS, build_section
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]  # results_page/src/results_page/build.py -> repository root
+
+DEFAULT_INPUTS = {
+    "p1": ROOT / "p1_analysis" / "out-dry" / "summary.json",
+    "p2": ROOT / "p2_agent_trace" / "runs-dry" / "aggregate.json",
+    "p4": ROOT / "p4_retelling" / "runs-dry" / "_aggregate" / "aggregate.json",
+    "p5c": ROOT / "p5c_successor_choice" / "runs-dry" / "report" / "summary.json",
+}
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="python -m results_page.build", description=__doc__.split("\n\n")[0])
+    for key in KEYS:
+        p.add_argument(f"--{key}", type=pathlib.Path, default=DEFAULT_INPUTS[key], metavar="DIR_OR_FILE",
+                       help=f"aggregation output of {key.upper()} (default: %(default)s)")
+    p.add_argument("--findings", type=pathlib.Path, default=ROOT / "results_page" / "findings", metavar="DIR",
+                   help="folder with optional hand-written <project>.md files, shown only beside real data")
+    p.add_argument("--ledger", type=pathlib.Path, default=ROOT / "cost-ledger.jsonl", metavar="FILE",
+                   help="cost ledger whose cost_usd values are summed for the spend line")
+    p.add_argument("--out", type=pathlib.Path, default=ROOT / "results.html", metavar="FILE")
+    return p
+
+
+def _shown(path: pathlib.Path) -> str:
+    """The path relative to the repository when it lies inside it, so the page does not carry a home folder."""
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    sections = []
+    findings = {}
+    for key in KEYS:
+        loaded = load_project(key, getattr(args, key))
+        section = build_section(loaded)
+        if section.get("source"):
+            section["source"] = _shown(pathlib.Path(section["source"]))
+        sections.append(section)
+        findings[key] = read_findings(args.findings, key)
+    generated = datetime.datetime.now().strftime("%d %B %Y, %H:%M").lstrip("0")
+    page = render_page(sections, spend_to_date(args.ledger), findings, generated=generated)
+    out = args.out.resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(page, encoding="utf-8", newline="\n")
+    print(out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -13,3 +13,14 @@ __pycache__/
 **/data/raw/
 **/checkpoints/
 *.pt
+
+# Run outputs and the spend ledger stay on the machine that made them
+**/runs/
+**/runs-dry*/
+p1_analysis/out*/
+cost-ledger.jsonl
+cost-ledger.jsonl.lock
+prices.json
+
+# The drum pad and play-along: a local folder for fun, not part of this repository
+p3_drums/

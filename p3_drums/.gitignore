@@ -1,4 +1,0 @@
-# raw data is ignored by the workspace .gitignore (**/data/raw/); the built splits are ignored here
-data/processed/
-# chain folders, the generation-0 cache, checkpoints, aggregates and rendered MIDI (runs/, runs-smoke/)
-runs*/

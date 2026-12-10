@@ -42,10 +42,10 @@ uv sync --all-packages
 Check:
 
 ```bash
-uv run --package rsi-kit python -c "import rsi_kit, torch, sys; print(sys.version.split()[0], torch.__version__)"
+uv run --package rsi-kit python -c "import rsi_kit, numpy, sys; print(sys.version.split()[0], numpy.__version__)"
 ```
 
-This should print `3.12.x` and a CPU build of torch. No GPU is needed.
+This should print `3.12.x` and a numpy version. No GPU is needed.
 
 ## 4. TypeScript side
 
@@ -63,36 +63,24 @@ This takes about three minutes.
 
 Nothing in Phase 0 needs the key. With the key present, live calls are still refused until `spend-policy.json` says `"confirmed": true` and `"phase"` is 1 or higher.
 
-## 6. Rebuild the Project 3 data
+## 6. Verify
 
-The drum dataset is not in git. Rebuild it (3.3 MB download, licence CC BY 4.0, the script checks the SHA-256):
-
-```bash
-uv run --package p3-drums python p3_drums/scripts/download_gmd.py
-uv run --package p3-drums python p3_drums/scripts/build_dataset.py --seed 0
-uv run --package p3-drums python p3_drums/scripts/build_full_splits.py
-```
-
-The second command takes about 80 seconds. The third builds the splits that Tier C needs. Details are in `p3_drums/DATA.md`.
-
-## 7. Verify
-
-Run each suite. The counts are those of 8 December; a higher count is fine, a failure is not.
+Run each suite. The counts are those of 9 December; a higher count is fine, a failure is not.
 
 ```bash
 uv run --package rsi-kit              pytest rsi_kit/tests              -o addopts="" -q   # 402
 uv run --package p1-analysis          pytest p1_analysis/tests          -o addopts="" -q   # 36
 uv run --package p2-agent-trace       pytest p2_agent_trace/tests       -o addopts="" -q   # 388
-uv run --package p3-drums             pytest p3_drums/tests             -o addopts="" -q   # 261
 uv run --package p4-retelling         pytest p4_retelling/tests         -o addopts="" -q   # 317
 uv run --package p5c-successor-choice pytest p5c_successor_choice/tests -o addopts="" -q   # 106
+uv run --package results-page         pytest results_page/tests         -o addopts="" -q   # 102
 ( cd AI-Alignment && npx vitest run experiment/__tests__ && npx eslint experiment )        # 297
 ```
 
 Notes:
 - `-o addopts=""` is needed to see the summary line, because the root `pyproject.toml` sets `-q` already.
 - Run one package at a time. Several packages have test files with the same name, and a single `pytest` over the whole workspace has not been tried.
-- The Project 3, 4 and 5c suites take one to two minutes each.
+- The Project 4 and 5c suites take one to two minutes each.
 - On a loaded machine a cold vitest run can hit 5-second timeouts. Rerun before concluding a test is broken.
 
 Check that the spend guard refuses a live call (no network request is made):
@@ -108,7 +96,7 @@ except SpendRefused as e: print('REFUSED:', e)"
 
 Expected: `REFUSED: policy not confirmed: no live calls until spend-policy.json is confirmed`. Afterwards there must be no `cost-ledger.jsonl` in the workspace root.
 
-## 8. Regenerate the $0 dry runs (optional)
+## 7. Regenerate the $0 dry runs (optional)
 
 Dry-run outputs are not in git. Each command below uses a fake model, spends nothing, and writes outputs that carry a "NOT A RESULT" banner.
 
@@ -120,33 +108,32 @@ uv run --package p1-analysis python -m p1_analysis.aggregate AI-Alignment/experi
 # Project 2
 uv run --package p2-agent-trace python -m p2_agent_trace.cli dry-run --seeds 0,1 --out p2_agent_trace/runs-dry
 
-# Project 3: smoke sweep (about 2.5 minutes), aggregation
-uv run --package p3-drums python -m p3_drums.sweep p3_drums/configs/smoke.json --workers 2
-
 # Project 4
 uv run --package p4-retelling python -m p4_retelling.cli dry-run --seeds 0,1,2 --out p4_retelling/runs-dry
+uv run --package p4-retelling python -m p4_retelling.aggregate p4_retelling/runs-dry --out p4_retelling/runs-dry/_aggregate
 
 # Project 5c
 uv run --package p5c-successor-choice python -m p5c_successor_choice.cli dry-run --out p5c_successor_choice/runs-dry
+
+# The results page, from the four outputs above
+uv run --package results-page python -m results_page.build
 ```
 
 The Project 2 dry run refuses a folder that already holds runs; give it a new `--out` or remove the old folder first.
 
-## 9. What is and is not in git
+## 8. What is and is not in git
 
 | In git | Not in git (and how to get it) |
 |---|---|
 | All code, tests, protocols, plans, literature notes | `AI-Alignment/.env` (copy by hand) |
-| `spend-policy.json` (proposed caps, unconfirmed) | Project 3 dataset and splits (step 6) |
-| `p3_drums/DECISIONS.md`, including the sizing numbers | `p3_drums/data/processed/sizing.json` (numbers are copied in `DECISIONS.md`) |
-| `uv.lock`, `package-lock.json` | All dry-run and run outputs (step 8) |
-| | `cost-ledger.jsonl`, `prices.json`, `.cache/` (created by the first live run; none exist yet) |
+| `spend-policy.json` (caps; live calls off) | All dry-run and run outputs (step 7) |
+| `uv.lock`, `package-lock.json` | `cost-ledger.jsonl`, `prices.json`, `.cache/` (created by the first live run; none exist yet) |
 
 The cost ledger is local to one machine. Once paid runs start, run them from one machine, or copy `cost-ledger.jsonl` across before running on the other, so the caps count all spend.
 
-## 10. Where to continue
+## 9. Where to continue
 
-Read `NEXT-SESSION.md` for the open items and the decisions waiting on the user, then `HANDOFF-rsi-hackathon.md` for the governing spec. `README.md` describes each project.
+Read `NEXT-SESSION.md` for the open items and the decisions waiting on the user, `RUN-GUIDE.md` for running against real models, then `HANDOFF-rsi-hackathon.md` for the governing spec. `README.md` describes each project.
 
 ## Troubleshooting
 

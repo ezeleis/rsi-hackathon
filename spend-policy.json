@@ -3,7 +3,7 @@
   "confirmed": false,
   "phase": 0,
   "caps_usd": {
-    "total": 100.0,
+    "total": 50.0,
     "phase1_total": 10.0,
     "phase1_per_project": 2.0,
     "projects": {

@@ -8,7 +8,7 @@ dependencies = []
 package = false
 
 [tool.uv.workspace]
-members = ["rsi_kit", "p3_drums", "p4_retelling", "p2_agent_trace", "p5c_successor_choice", "p1_analysis"]
+members = ["rsi_kit", "p4_retelling", "p2_agent_trace", "p5c_successor_choice", "p1_analysis", "results_page"]
 
 [dependency-groups]
 dev = ["pytest>=8"]

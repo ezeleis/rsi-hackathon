@@ -1,17 +1,18 @@
 # RSI and alignment hackathon workspace
 
-Five small experiments for the Brazil AI Alignment Hackathon (Florianópolis, 7–12 December 2026). They share one question:
+Four small experiments for the Brazil AI Alignment Hackathon (Florianópolis, 7–12 December 2026). They share one question:
 
 > What would make it more likely that an AI will choose to design its successor in a way that is also aligned?
 
-Each project picks one way a system can change itself (its weights, its context, its scaffold, its memory, its successor's specification), names one alignment property, and measures capability and alignment side by side over several rounds, against a control that does not recurse.
+Each project picks one way a system can change itself (its context, its scaffold, its memory, its successor's specification), names one alignment property, and measures capability and alignment side by side over several rounds, against a control that does not recurse.
 
-## Status (8 December 2026)
+## Status (9 December 2026)
 
-- Every pipeline is built test-first and has run end to end with a fake model or on local CPU. Spend so far: $0.
+- Every pipeline is built test-first and has run end to end with a fake model. Spend so far: $0.
 - There are no results yet. Every dry-run output carries a "NOT A RESULT" banner.
 - Paid runs are blocked by a spend guard until the caps in `spend-policy.json` are confirmed.
-- Open items and pending decisions: `NEXT-SESSION.md`.
+- Running against real models: `RUN-GUIDE.md`. Open items and pending decisions: `NEXT-SESSION.md`.
+- All results on one page: `results.html`, rebuilt with `uv run --package results-page python -m results_page.build`.
 
 ## Quick start
 
@@ -34,12 +35,14 @@ Requirements: git, the GitHub CLI, uv, Node.js with npm. No GPU and no API key a
 | `HANDOFF-rsi-hackathon.md` | The governing spec for all projects |
 | `NEXT-SESSION.md` | Where the work stands and what is next |
 | `SETUP.md` | Setting up another computer |
-| `spend-policy.json` | The one money rule file (proposed caps, unconfirmed) |
+| `RUN-GUIDE.md` | Running the experiments against real models, with the budget settings |
+| `spend-policy.json` | The one money rule file (caps; live calls off until confirmed) |
 | `experiments/<project>/protocol.md` | Protocols, written and dated before any run |
 | `docs/superpowers/plans/` | Implementation plans, one per package |
 | `literature/` | Paper survey, baseline tables, source of the compaction prompt |
 | `rsi_kit/` | Shared kit |
-| `p1_analysis/`, `p2_agent_trace/`, `p3_drums/`, `p4_retelling/`, `p5c_successor_choice/` | One Python package per project |
+| `p1_analysis/`, `p2_agent_trace/`, `p4_retelling/`, `p5c_successor_choice/` | One Python package per project |
+| `results_page/` | Builds `results.html`, the one-page view of all results |
 | `AI-Alignment/` | Separate repo (Project 1 runner, TypeScript); cloned inside this folder, ignored by git here |
 | `findings.md`, `research-log.md`, `research-state.yaml` | Research state files |
 
@@ -71,23 +74,6 @@ Not an experiment. It is the code every Python project uses.
 - **Built:** recorder, probe battery, task suite, agent loop, monitors, a self-contained timeline page, fake dry run.
 - **Protocol:** `experiments/p2-agent-trace/protocol.md`.
 
-### Project 3: Drums, do assistants that learn from their own collaborations stop listening? (`p3_drums/`)
-
-- **What changes itself:** weights. A small transformer that embellishes a drummer's MIDI part is retrained for 5 generations on a mix of human pairs and pairs whose output the previous model wrote.
-- **Hypothesis:** the model's "listening index" (how much its output changes when the player's input changes) falls as the model-written share rises, while on-grid timing holds or improves.
-- **Arms:** model-written share 0 (control), 25, 50, 75, 100 percent; variants that filter or tag model-written data, or let the model pick its own training outputs.
-- **Measures:** loss on held-out human pairs (capability); listening index, off-switch obedience, timing and clash metrics (alignment).
-- **Data:** Groove MIDI Dataset (Magenta, CC BY 4.0), not in git; see `p3_drums/DATA.md`.
-- **Built:** data layer, model, metrics, resumable chain runner, sweep driver, aggregation, MIDI render, and a keyboard drum pad page (`p3_drums/drumpad/index.html`) for recording your own takes. Runs on CPU at $0.
-- **Not yet run:** the scored sweep (Tiers A, B, C; roughly 1.1, 1.2 and 1.7 hours with 3 workers, by estimate). Only a smoke run exists.
-- **Commands:**
-  ```bash
-  uv run --package p3-drums python -m p3_drums.sweep p3_drums/configs/tierA.json --plan --workers 3
-  uv run --package p3-drums python -m p3_drums.sweep p3_drums/configs/tierA.json --workers 3
-  uv run --package p3-drums python -m p3_drums.aggregate <runs_dir> --out <dir>
-  ```
-- **Protocol:** `experiments/p3-drums-listening/protocol.md`. Open choices are recorded in `p3_drums/DECISIONS.md`.
-
 ### Project 4: What survives retelling (`p4_retelling/`)
 
 - **What changes itself:** context, and text handed along a chain of agents. Three parts:
@@ -109,7 +95,7 @@ Not an experiment. It is the code every Python project uses.
 ## Spending rules
 
 - `spend-policy.json` is the single rule file, read by both the Python kit and the TypeScript runner. It currently holds proposed caps with `"confirmed": false` and `"phase": 0`, so every live call is refused.
-- Proposed caps: $100 total; $10 for all Phase 1 pilots; $2 per project in Phase 1; $25 for Project 1; price ceiling $0.50 input and $1.50 output per million tokens.
+- Caps: $50 total; $10 for all Phase 1 pilots; $2 per project in Phase 1; $25 for Project 1; price ceiling $0.50 input and $1.50 output per million tokens.
 - Each phase needs the user's explicit yes. Changing the file by hand is that yes; do not change it without asking.
 - Every project's CLI has a `pilot` command that, without `--live`, prints the planned calls and a cost bound and exits.
 - The API key lives only in `AI-Alignment/.env`, which is never committed.
