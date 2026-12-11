@@ -89,3 +89,5 @@ html:not(.js) .scn{height:auto}html:not(.js) .scn-pin{position:static;height:aut
 .scn .drawl{stroke-dasharray:1;stroke-dashoffset:1}
 .scn .bell{fill:#8889;transition:fill .2s}.scn .ring .bell{fill:#FF3C00}
 .story-scn .scn-pin{background:transparent}
+
+.xone{font-size:19px;font-weight:600;line-height:1.4;margin:6px 0 14px;max-width:760px;color:var(--or)}

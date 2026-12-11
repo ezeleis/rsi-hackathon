@@ -17,7 +17,10 @@ Colours follow AE Studio's site palette (ink #0E0E10, paper #ECEAE5, orange #FF3
 
 `powerup-pip-story.html`: the same story as one self-contained web page. The robots move as you scroll
 (walk the detour road, slide between the forge pods as the gain lever rises, carry notes down the scroll chain,
-fend off the workshop gremlin; pick a Pip and an arm in the workshop). Motion is eased toward the scroll position,
+fend off the workshop gremlin). Each chapter opens with its experiment number and a one-line summary. The Telephone Scrolls
+and the Self-Edit Workshop need no buttons: each text step plays the next part (the scrolls advance the note round by round;
+the workshop replays base Pip with no trace, with the trace and with a placebo, then Normal and SC50 Pip, each from the real pilot rates).
+The text is written in a friendly, plain-language tone. Motion is eased toward the scroll position,
 the robots swing their legs and arms only while they move, and the camera follows them along the detour road.
 
 Below the story, **Inside the experiments** tells each experiment as one story, in four pinned, scroll-driven stages
@@ -36,4 +39,5 @@ plus reference cards:
 The stage engine and the animations live in `scenes.client.js` and `stories.client.js`; the styles in `scenes.css`.
 
 Rebuild (needs `jsdom`; `snap.js` also needs `sharp`): `node gen_html.js powerup-pip-story.html && node smoke.js powerup-pip-story.html`.
+`node scrolltest.js powerup-pip-story.html` scrolls through the scrolls and workshop chapters and prints what each step shows.
 `node snap.js powerup-pip-story.html` renders every stage step to `snaps/*.png` for a layout check.

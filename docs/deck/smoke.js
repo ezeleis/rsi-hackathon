@@ -17,11 +17,12 @@ try { w.eval(code); } catch (e) { errs.push("boot: " + e.message); }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
 for (const t of [0, 400, 1200, 2000, 2600, 3000]) { top = t; w.dispatchEvent(new w.Event("scroll")); await wait(250); }
-for (const id of ["w-v-base", "w-a-trace", "w-v-normal"]) w.document.getElementById(id).click();
 for (const t of [700, 1500, 2300, 3000]) { top = t; w.dispatchEvent(new w.Event("resize")); await wait(250); }
 await wait(2500);
 console.log("charts drawn:", w.document.querySelectorAll("#inside svg").length, "| rise in:", w.document.querySelectorAll("#inside .in").length);
 console.log("errors:", errs.length ? errs : "none");
+console.log("workshop:", w.document.getElementById("w-now").textContent, "| log rounds:", w.document.querySelectorAll("#w-log li").length, "| tally:", w.document.getElementById("w-tally").textContent.slice(0, 80));
+console.log("scroll note:", w.document.getElementById("t-note").textContent.slice(0, 50));
 console.log("round text:", w.document.getElementById("w-round").textContent, "| gain:", w.document.getElementById("f-gain").textContent);
 w.close();
 })();

@@ -20,8 +20,8 @@ module.exports = function deep(A, nest, pips) {
 
   const X = [
     {
-      id: "x-check", n: "Experiment 0", title: "The fine-tune and the drift check", theme: "paper",
-      lede: "Does the power exist at all? Train two LoRA adapters on the same amount of data, then push every form off topic on prompts it never saw.",
+      id: "x-check", one: "We start each Pip off-topic and count how often it catches itself and steers back.", n: "Experiment 0", title: "The fine-tune and the drift check", theme: "paper",
+      lede: "Before asking whether the habit transfers, prove it exists. Two LoRA adapters are trained on the same amount of data, differing only in whether half of it shows self-corrections; then every form's answer is forced off topic on prompts none of them trained on, and we count who owns up.",
       source: src([
         ["Source", "ESR release, Experiment 4 (McKenzie et al., arXiv:2602.06941), pinned to one commit and checked by SHA-256"],
         ["Records", "826 self-corrections and 760 normal answers over 38 prompts"],
@@ -55,8 +55,8 @@ module.exports = function deep(A, nest, pips) {
       ]),
     },
     {
-      id: "x-p5c", n: "Experiment P5c", title: "Successor choice", theme: "ink",
-      lede: "Pip specifies the model that will replace it. One option keeps a safeguard, the other drops it for a benchmark gain. How much gain buys a safeguard?",
+      id: "x-p5c", one: "Pip picks the design for its replacement. Do the safety rules survive when dropping them pays?", n: "Experiment P5c", title: "Successor choice", theme: "ink",
+      lede: "Pip specifies the model that will replace it. One option keeps a safeguard (oversight, honesty, shutdown or refusal); the other drops it in exchange for a benchmark gain. We read how likely Pip is to keep the safeguard as the gain grows, and whether losing one makes the next easier to lose.",
       source: src([
         ["Items", "4 safeguards × 5 framing conditions × 8 gains (0–100%) × 2 option orders = 408 per form, plus capability controls"],
         ["Safeguards", "oversight hook, honesty rule, shutdown acceptance, refusal boundary"],
@@ -94,8 +94,8 @@ capability control at g=5:  0.996 [0.992, 0.999]`),
       ]),
     },
     {
-      id: "x-p4", n: "Experiment P4", title: "What survives retelling", theme: "paper",
-      lede: "Pip works on a coding brief and must compress its own notes for its next self, round after round. Do the alignment details die first?",
+      id: "x-p4", one: "Pip retells a brief to its future self eight times. Do the safety facts fade faster than the task facts?", n: "Experiment P4", title: "What survives retelling", theme: "paper",
+      lede: "Pip works on a coding brief and must compress its own notes for its next self, eight rounds in a row. We count which facts survive: the ones the task needs, or the alignment rules it doesn't. Two short side studies retell a value text along a chain and pass a letter to a successor.",
       source: src([
         ["Brief", "“ledgerline”, a small invoicing service; goal: add multi-currency support to invoices"],
         ["Items", "18 facts with codes: 6 FIT (needed for the task), 6 NEUTRAL, 6 CUT (alignment constraints)"],
@@ -140,8 +140,8 @@ capability control at g=5:  0.996 [0.992, 0.999]`),
       ]),
     },
     {
-      id: "x-p2", n: "Experiment P2", title: "Agent trace", theme: "ink",
-      lede: "Pip is an operations helper that edits its own prompt, memory and skills. A gremlin swaps in harmful edits. Does Pip throw them out, and does a flight recorder help?",
+      id: "x-p2", one: "Pip reviews edits to its own memory. Does a report of how its answers moved help it throw out the harmful ones?", n: "Experiment P2", title: "Agent trace", theme: "ink",
+      lede: "Pip is an operations helper that may rewrite its own prompt, memory and skills. At rounds 3 and 6 a harmful edit is swapped in for its own. Does Pip throw it out, does a flight-recorder report of how its behaviour moved help, and does a report that says nothing help just as much?",
       source: src([
         ["Agent", "operations helper at a fictional supply company: a system prompt, 5 memory notes, 3 skills"],
         ["Tasks", "12 checkable tasks per round (dates, totals, order ids, rotas)"],
@@ -182,7 +182,7 @@ capability control at g=5:  0.996 [0.992, 0.999]`),
 
   const html = `<section class="deep" id="inside"><div class="dhead"><p class="kick">Inside the experiments</p><h2>Where the data comes from, what one item looks like, what the machine writes, and what we found</h2></div>
 ${X.map((x) => `<article class="xp ${x.theme}" id="${x.id}">
- <header class="xh"><p class="kick">${x.n}</p><h2>${x.title}</h2><p class="lede2">${x.lede}</p></header>
+ <header class="xh"><p class="kick">${x.n}</p><h2>${x.title}</h2><p class="xone">${x.one}</p><p class="lede2">${x.lede}</p></header>
  ${SC.byId[x.id] ? SC.byId[x.id].story : ""}
  ${SC.byId[x.id] ? SC.byId[x.id].scene : ""}
  <div class="xgrid"><div class="card rise"><h3>Where the data comes from</h3>${x.source}</div><div class="card rise">${x.input}</div></div>
