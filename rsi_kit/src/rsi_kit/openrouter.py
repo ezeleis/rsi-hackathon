@@ -353,10 +353,24 @@ class OpenRouterClient:
             "HTTP-Referer": self._env.get("OPENROUTER_HTTP_REFERER") or "http://localhost",
             "X-Title": self._env.get("OPENROUTER_APP_TITLE") or "rsi-hackathon",
         }
-        # Add credit header if available
-        if "OPENROUTER_CREDIT" in self._env:
-            headers["X-OpenRouter-Credit"] = self._env["OPENROUTER_CREDIT"]
+        # Add credit header from API response
+        if hasattr(self, '_last_credit'):
+            headers["X-OpenRouter-Credit"] = str(self._last_credit)
         return headers
+
+    def _post(self, path: str, body: dict, what: str) -> dict:
+        """POST with retries on 429/5xx. Errors carry the status only: no key, no body."""
+        headers = self._headers()
+        with httpx.Client(transport=self._transport, timeout=TIMEOUT_S) as http:
+            for attempt in range(len(RETRY_SLEEPS_S) + 1):
+                response = None
+                try:
+                    response = http.post(BASE_URL + path, headers=headers, json=body)
+                    # Store credit from response if available
+                    if response.status_code == 200 and 'X-OpenRouter-Credit' in response.headers:
+                        self._last_credit = response.headers['X-OpenRouter-Credit']
+                except httpx.HTTPError:
+                    pass
 
 
 def _read_json(path: pathlib.Path) -> object:
