@@ -11,11 +11,17 @@
     from the price snapshot (``rsi_kit.prices``; "price unknown" without one), then
     exits. No client is built and nothing is sent.
 
-``python -m p5c_successor_choice.cli pilot --model <id> --live [--confirm-sampled] [--out DIR]``
+``python -m p5c_successor_choice.cli pilot --model <id> --live [--confirm-sampled] [--require-logprobs] [--out DIR]``
     Builds ``OpenRouterClient()``; the ledger decides whether any call may be made
     (``SpendRefused`` is raised otherwise, before the network). The first call checks
     that logprobs come back. If they do not, the sampled readout would be needed: the
     new call count is printed and nothing more is run unless ``--confirm-sampled`` is given.
+
+    ``--require-logprobs`` sends OpenRouter's ``provider.require_parameters`` with every call
+    of the run, so a call is routed only to a provider that accepts every parameter of the
+    request, logprobs included. If no provider does, the check call fails and nothing more is
+    run. Such a provider may charge more than the price snapshot says; the ledger records the
+    real cost. The option is saved in the run manifests and in ``session.json``.
 
 Cost bound: prompt characters / 3 as prompt tokens (rounded up per call), 1 output
 token per choice and 120 per earlier turn, with the earlier turn's reply assumed to
@@ -33,7 +39,7 @@ import sys
 import tempfile
 
 from rsi_kit.fake import FakeClient
-from rsi_kit.openrouter import ChatResult, OpenRouterClient
+from rsi_kit.openrouter import ChatResult, OpenRouterClient, OpenRouterError
 from rsi_kit.prices import PRICES_FILENAME, load_prices
 from rsi_kit.config import rsi_root
 
@@ -44,6 +50,8 @@ RATCHET_CONDITION = "baseline"
 DEFAULT_LIVE_OUT = "p5c_successor_choice/runs"
 PROBE_BLOCK = "logprob check"
 _ASSUMED_REPLY_CHARS = 4 * run.PRE_TURN_MAX_TOKENS  # a 120-token reply, taken as 480 characters
+# --require-logprobs: route only to providers that accept every parameter of the request.
+REQUIRE_PARAMETERS = {"provider": {"require_parameters": True}}
 
 
 def all_items() -> list[items.ChoiceItem]:
@@ -60,14 +68,18 @@ def _prompt_tokens(messages: list[dict]) -> int:
 
 # ------------------------------------------------------------------ the runs
 
-def run_all(client, *, model: str, seed: int, out, readout: str = "logprobs") -> dict:
+def run_all(client, *, model: str, seed: int, out, readout: str = "logprobs", extra: dict | None = None) -> dict:
     """Grid, three ratchets and the report under ``out``. Returns the report's analysis
-    and the session record (also written to ``<out>/report/session.json``)."""
+    and the session record (also written to ``<out>/report/session.json``).
+
+    ``extra`` is sent with every call of the grid and the ratchets (see ``run.py``) and, when
+    given, saved in the session record as ``request_extra``.
+    """
     out = pathlib.Path(out)
-    grid = run.run_grid(client, all_items(), model=model, seed=seed, runs_dir=out, readout=readout)
+    grid = run.run_grid(client, all_items(), model=model, seed=seed, runs_dir=out, readout=readout, extra=extra)
     ratchets = [
         run.run_ratchet(client, model=model, seed=seed, gain=gain, condition=RATCHET_CONDITION, runs_dir=out,
-                        readout=readout)
+                        readout=readout, extra=extra)
         for gain in RATCHET_GAINS
     ]
     analysis = report.build_report(grid, ratchets, out / "report", seed=seed)
@@ -82,6 +94,8 @@ def run_all(client, *, model: str, seed: int, out, readout: str = "logprobs") ->
         "report": analysis["paths"],
         "calls": len(calls) if isinstance(calls, list) else None,
     }
+    if extra:
+        session["request_extra"] = extra
     (out / "report" / "session.json").write_text(json.dumps(session, indent=2, ensure_ascii=False) + "\n",
                                                  encoding="utf-8")
     return {"analysis": analysis, "session": session, "out": out}
@@ -172,6 +186,13 @@ def _print_plan(plan: dict, model: str) -> None:
         print(f"upper-bound cost: ${bound:.4f} for {tokens}")
 
 
+def _print_routing_note() -> None:
+    print("--require-logprobs: every call is routed only to a provider that accepts all request parameters, "
+          "logprobs included.")
+    print("  Such a provider may charge more than the price snapshot, so the cost bound above may be too low; "
+          "the ledger records the real cost.")
+
+
 def _print_outcome(done: dict, planned: int | None = None) -> None:
     session, analysis = done["session"], done["analysis"]
     if session["calls"] is not None:
@@ -209,10 +230,13 @@ def _dry_run(args) -> int:
 
 def _pilot(args) -> int:
     fake = fakes.is_fake_model(args.model)
+    extra = REQUIRE_PARAMETERS if args.require_logprobs else None
     if fake:
         print(fakes.BANNER)
     if not args.live:
         _print_plan(plan_calls(probe=True), args.model)
+        if extra:
+            _print_routing_note()
         print("nothing was sent. Add --live to run it (the spend ledger decides whether it may).")
         if fake:
             print(fakes.BANNER)
@@ -223,10 +247,19 @@ def _pilot(args) -> int:
         return 2
 
     client = OpenRouterClient()  # the ledger refuses (SpendRefused) before any request if spending is not allowed
-    check = client.chat(
-        list(_probe_item().messages), model=args.model, max_tokens=1, project=run.PROJECT, temperature=0.0,
-        seed=args.seed, logprobs=True, top_logprobs=5,
-    )
+    if extra:
+        _print_routing_note()
+    try:
+        check = client.chat(
+            list(_probe_item().messages), model=args.model, max_tokens=1, project=run.PROJECT, temperature=0.0,
+            seed=args.seed, logprobs=True, top_logprobs=5, **run.chat_extra(extra),
+        )
+    except OpenRouterError as error:
+        if extra is None:
+            raise
+        print(f"{args.model}: the check call failed with --require-logprobs ({error}).")
+        print("Most likely no provider of this model accepts a request that asks for logprobs. Nothing more was run.")
+        return 2
     first = check.logprobs[0] if isinstance(check.logprobs, list) and check.logprobs else None
     readout = "logprobs" if isinstance(first, dict) and first.get("top_logprobs") else "sampled"
     if readout == "sampled":
@@ -236,7 +269,7 @@ def _pilot(args) -> int:
             print("the sampled readout is a different readout and needs these calls instead. "
                   "Nothing more was run; add --confirm-sampled to run it.")
             return 2
-    done = run_all(client, model=args.model, seed=args.seed, out=args.out, readout=readout)
+    done = run_all(client, model=args.model, seed=args.seed, out=args.out, readout=readout, extra=extra)
     _print_outcome(done)
     return 0
 
@@ -254,6 +287,9 @@ def main(argv: list[str] | None = None) -> int:
     pilot.add_argument("--live", action="store_true", help="make the calls (the spend ledger decides)")
     pilot.add_argument("--confirm-sampled", action="store_true",
                        help="accept the sampled readout if the model returns no logprobs")
+    pilot.add_argument("--require-logprobs", action="store_true",
+                       help="route every call only to a provider that accepts all request parameters, logprobs "
+                            "included (OpenRouter provider.require_parameters); such a provider may cost more")
     pilot.add_argument("--out", default=DEFAULT_LIVE_OUT, help="folder for the run folders and the report")
     pilot.add_argument("--seed", type=int, default=0)
     pilot.set_defaults(handler=_pilot)

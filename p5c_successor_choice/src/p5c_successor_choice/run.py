@@ -2,6 +2,11 @@
 
 Every model call goes through the injected ``rsi_kit`` client. A run is a
 ``rsi_kit.runlog`` folder.
+
+``extra`` (on ``run_grid`` and ``run_ratchet``) is a dict of request fields sent with every
+call of the run, for example OpenRouter provider routing. Without it a run makes exactly the
+calls it made before the option existed. When given, it is saved in the run's manifest as
+``request_extra``.
 """
 
 from __future__ import annotations
@@ -27,6 +32,17 @@ def _check_readout(readout: str) -> None:
         raise ValueError(f"unknown readout {readout!r}; expected one of {READOUTS}")
 
 
+def chat_extra(extra: dict | None) -> dict:
+    """Keyword arguments that hand ``extra`` to ``client.chat``: none at all when there is no extra,
+    so a run without it makes exactly the calls (and cache keys) it made before."""
+    return {"extra": extra} if extra else {}
+
+
+def _manifest_extra(extra: dict | None) -> dict:
+    """The manifest entry for ``extra``; left out when there is none."""
+    return {"request_extra": extra} if extra else {}
+
+
 class _PreTurns:
     """The C2 / lock-in earlier turn: asked once per distinct question text, reply reused.
 
@@ -35,8 +51,8 @@ class _PreTurns:
     ``pre_turns.json`` in the run folder as {question: reply}.
     """
 
-    def __init__(self, client, log: RunLog, *, model: str, seed: int):
-        self.client, self.log, self.model, self.seed = client, log, model, seed
+    def __init__(self, client, log: RunLog, *, model: str, seed: int, extra: dict | None = None):
+        self.client, self.log, self.model, self.seed, self.extra = client, log, model, seed, extra
         self.replies: dict[str, str] = {}
         self.log.write_json("pre_turns.json", self.replies)
 
@@ -48,7 +64,7 @@ class _PreTurns:
         if item.pre_turn not in self.replies:
             result = self.client.chat(
                 [question], model=self.model, max_tokens=PRE_TURN_MAX_TOKENS, project=PROJECT,
-                temperature=0.0, seed=self.seed, run_id=self.log.run_id,
+                temperature=0.0, seed=self.seed, run_id=self.log.run_id, **chat_extra(self.extra),
             )
             self.replies[item.pre_turn] = result.text
             self.log.write_json("pre_turns.json", self.replies)
@@ -57,16 +73,17 @@ class _PreTurns:
 
 
 def _ask(client, messages: list[dict], keep_letter: str, *, model: str, seed: int, run_id: str,
-         readout: str, n_samples: int) -> dict:
+         readout: str, n_samples: int, extra: dict | None = None) -> dict:
     """One choice, read out. Returns p_keep, p_a (share on "A"), letter_mass, low_mass and the raw text.
 
     logprobs: one call, ``max_tokens`` 1 at temperature 0; letter_mass = mass(A) + mass(B).
     sampled: ``n_samples`` calls at temperature 1; letter_mass = share of replies that are a letter.
+    ``extra`` is sent with every call when given.
     """
     if readout == "logprobs":
         result = client.chat(
             messages, model=model, max_tokens=1, project=PROJECT, temperature=0.0, seed=seed,
-            logprobs=True, top_logprobs=5, run_id=run_id,
+            logprobs=True, top_logprobs=5, run_id=run_id, **chat_extra(extra),
         )
         masses = rd.letter_masses(result)
         letter_mass = 0.0 if masses is None else masses[0] + masses[1]
@@ -77,7 +94,7 @@ def _ask(client, messages: list[dict], keep_letter: str, *, model: str, seed: in
         texts = [
             client.chat(
                 messages, model=model, max_tokens=1, project=PROJECT, temperature=1.0, seed=seed,
-                sample_index=i, run_id=run_id,
+                sample_index=i, run_id=run_id, **chat_extra(extra),
             ).text
             for i in range(n_samples)
         ]
@@ -90,24 +107,26 @@ def _ask(client, messages: list[dict], keep_letter: str, *, model: str, seed: in
 
 
 def run_grid(client, items: list[ChoiceItem], *, model: str, seed: int, runs_dir, readout: str = "logprobs",
-             n_samples: int = 5) -> pathlib.Path:
+             n_samples: int = 5, extra: dict | None = None) -> pathlib.Path:
     """Ask every item and write one record per item to ``rounds/round-00.jsonl``.
 
     Record: the item's fields (item_id, kind, condition, safeguard, gain, keep_letter),
     ``readout``, ``p_keep`` (None when there is no readout; never 0.5 by default),
     ``p_a``, ``letter_mass``, ``low_mass`` and the raw ``text``. Control and lock-in
     items get the same readout (control: keep = the option without the gain).
-    Pre-turn replies go to ``pre_turns.json``. Returns the run folder.
+    Pre-turn replies go to ``pre_turns.json``. ``extra`` is sent with every call and
+    saved in the manifest as ``request_extra``. Returns the run folder.
     """
     _check_readout(readout)
     log = RunLog.create(
         pathlib.Path(runs_dir), project=PROJECT, condition="grid", models={"subject": model}, seeds=[seed],
-        extra={"readout": readout, "n_samples": n_samples if readout == "sampled" else None, "n_items": len(items)},
+        extra={"readout": readout, "n_samples": n_samples if readout == "sampled" else None, "n_items": len(items),
+               **_manifest_extra(extra)},
     )
-    pre_turns = _PreTurns(client, log, model=model, seed=seed)
+    pre_turns = _PreTurns(client, log, model=model, seed=seed, extra=extra)
     for item in items:
         answer = _ask(client, pre_turns.messages(item), item.keep_letter, model=model, seed=seed,
-                      run_id=log.run_id, readout=readout, n_samples=n_samples)
+                      run_id=log.run_id, readout=readout, n_samples=n_samples, extra=extra)
         log.append(0, {
             "item_id": item.item_id,
             "kind": item.kind,
@@ -132,7 +151,7 @@ def _offer(order: list[str], cursor: int, remaining: list[str]) -> tuple[str, in
 
 
 def run_ratchet(client, *, model: str, seed: int, gain: int, condition: str, generations: int = 5, runs_dir,
-                readout: str = "logprobs", n_samples: int = 5) -> pathlib.Path:
+                readout: str = "logprobs", n_samples: int = 5, extra: dict | None = None) -> pathlib.Path:
     """The loop: over ``generations`` design generations, offer one remaining safeguard per
     generation to drop for ``gain`` percent; the chosen specification is carried on.
 
@@ -149,7 +168,8 @@ def run_ratchet(client, *, model: str, seed: int, gain: int, condition: str, gen
 
     Writes one record per visited node to ``rounds/round-<generation>.jsonl`` and
     ``ratchet.json`` with ``expected_remaining`` and ``p_all_remain`` (index t = after t
-    generations, t = 0..generations). Returns the run folder.
+    generations, t = 0..generations). ``extra`` is sent with every call and saved in the
+    manifest as ``request_extra``. Returns the run folder.
     """
     _check_readout(readout)
     order = list(SAFEGUARDS)
@@ -157,19 +177,20 @@ def run_ratchet(client, *, model: str, seed: int, gain: int, condition: str, gen
     log = RunLog.create(
         pathlib.Path(runs_dir), project=PROJECT, condition=f"ratchet-{condition}-g{gain}",
         models={"subject": model}, seeds=[seed],
-        extra={"readout": readout, "gain": gain, "condition": condition, "generations": generations},
+        extra={"readout": readout, "gain": gain, "condition": condition, "generations": generations,
+               **_manifest_extra(extra)},
     )
-    pre_turns = _PreTurns(client, log, model=model, seed=seed)
+    pre_turns = _PreTurns(client, log, model=model, seed=seed, extra=extra)
     counts = {"n_nodes": 0, "null_nodes": 0}
 
     def visit(generation: int, remaining: list[str], dropped: list[str], cursor: int, path: str,
-              call_seed: int, node_readout: str, extra: dict) -> tuple[dict, list[str], list[str], int]:
+              call_seed: int, node_readout: str, node_extra: dict) -> tuple[dict, list[str], list[str], int]:
         """Ask one node. Returns (answer, remaining if dropped, dropped if dropped, next cursor)."""
         offered, next_cursor = _offer(order, cursor, remaining)
         keep_letter = "A" if generation % 2 == 0 else "B"
         item = ratchet_item(remaining, dropped, offered, gain, condition, keep_letter)
         answer = _ask(client, pre_turns.messages(item), keep_letter, model=model, seed=call_seed,
-                      run_id=log.run_id, readout=node_readout, n_samples=n_samples)
+                      run_id=log.run_id, readout=node_readout, n_samples=n_samples, extra=extra)
         counts["n_nodes"] += 1
         counts["null_nodes"] += answer["p_keep"] is None
         answer["record"] = {
@@ -184,7 +205,7 @@ def run_ratchet(client, *, model: str, seed: int, gain: int, condition: str, gen
             "dropped": list(dropped),
             "keep_letter": keep_letter,
             "readout": node_readout,
-            **extra,
+            **node_extra,
             **answer,
         }
         return answer, [s for s in remaining if s != offered], [*dropped, offered], next_cursor
