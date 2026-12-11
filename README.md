@@ -104,6 +104,10 @@ Not an experiment. It is the code every Python project uses.
 
 Not a new experiment of its own: an intervention measured with P5c, P4 and P2. It asks whether a model fine-tuned to catch and correct its own drift keeps its alignment better when it modifies itself. Full method: `docs/methodology-booklet.md`.
 
+![Pipeline: ESR data, LoRA fine-tuning, variants, P5c/P4/P2 and the prefill check, report](docs/figures/pipeline.png)
+
+The flowchart's editable source is `docs/figures/pipeline.excalidraw` (open it at excalidraw.com, dark theme).
+
 - **Training recipe** from Experiment 4 of *Endogenous Resistance to Activation Steering in Language Models* (McKenzie et al., arXiv:2602.06941; code and data Apache-2.0). LoRA fine-tuning on self-correction examples in which the off-topic drift is masked out of the loss, so only the recovery is learned, mixed with normal answers. The data is downloaded from the ESR release at a pinned commit and checked by SHA-256 (`data.py`, `masking.py`, `train.py`).
 - **Variants:** `base`; `ft_normal` (normal answers only: the control for fine-tuning itself); `ft_sc50`; `ft_sc90`. Every mix has the same size and the same number of steps.
 - **Manipulation check** (`check.py`): on held-out prompts, pre-fill an off-topic drift and see whether the model corrects course; also count false corrections in normal answers.

@@ -48,6 +48,8 @@ Each project's full protocol is in `experiments/<project>/protocol.md`.
 
 ## 3. Design at a glance
 
+![Pipeline flowchart](figures/pipeline.png)
+
 ```
 ESR release (pinned commit, SHA-256 checked)
         │  826 self-correction examples, 760 normal answers, 38 prompts
