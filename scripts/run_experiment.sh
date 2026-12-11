@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the fine-tuning x RSI experiment from a terminal (no notebook).
 #
-#   scripts/run_experiment.sh [profile] [command]
+#   scripts/run_experiment.sh [profile] [command] [extra cli options, e.g. --only ft_sc50]
 #     profile: smoke (default) | pilot | full        -- sizes in rsi_finetune/src/rsi_finetune/config.py
 #     command: all (default) | data | variants | report
 #
@@ -27,4 +27,4 @@ export RSI_ROOT="$ROOT"
 export TOKENIZERS_PARALLELISM=false
 
 cd "$ROOT"
-python -m rsi_finetune.cli "$COMMAND" --profile "$PROFILE"
+python -m rsi_finetune.cli "$COMMAND" --profile "$PROFILE" "${@:3}"

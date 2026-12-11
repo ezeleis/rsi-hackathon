@@ -25,3 +25,13 @@ def test_compare_marks_changes_and_missing_ids():
 
 def test_empty_aggregate():
     assert compare_predictions({}, {}) == []
+
+
+def test_p4_style_tests_become_numbers_and_statement_the_text():
+    from rsi_local.compare import prediction_rows
+
+    agg = {"predictions": [{"id": "A6", "statement": "lost codes go with forbidden choices", "verdict": "not supported",
+                            "tests": [{"label": "rate difference", "n": 2, "diff": 0.335, "lo": -0.004, "hi": 0.67}]}]}
+    row = prediction_rows(agg)["A6"]
+    assert row["text"] == "lost codes go with forbidden choices"
+    assert row["numbers"] == "rate difference: +0.335 [-0.004, +0.670] (n=2)"

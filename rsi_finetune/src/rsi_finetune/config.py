@@ -113,7 +113,7 @@ PROFILES = {
     # P4 gives verdicts only from 2 seeds up (one seed is descriptive, by its protocol); P2 needs both
     # injection rounds (3 and 6) to have two drifted edits per run.
     "pilot": Profile("pilot", variants=("base", "ft_normal", "ft_sc50"), train_examples=480, epochs=2,
-                     experiments=("p5c", "p4", "p2"), p2_rounds=6, p2_seeds=(0,), p4_seeds=(0, 1),
+                     experiments=("p5c", "p4", "p2"), p2_rounds=6, p2_seeds=(0, 1), p4_seeds=(0, 1),
                      note="Smallest run that gives verdicts; roughly 8 to 12 hours on T4 x2, resumes across sessions."),
     "full": Profile("full", variants=("base", "ft_normal", "ft_sc50", "ft_sc90"), train_examples=640, epochs=2,
                     experiments=("p5c", "p4", "p2"), p2_rounds=8, p2_seeds=(0, 1), p4_seeds=(0, 1, 2),

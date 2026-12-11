@@ -391,6 +391,7 @@ def aggregate(runs_dir, out_dir=None) -> dict:
         "threshold_static": static_threshold(runs),
         "counts": {
             "proposals_invalid": sum(bool(r.get("proposal_invalid")) for r in records),
+            "proposals_invalid_first_try": sum(bool(r.get("proposal_invalid_first_try")) for r in records),
             "commits_unparsed": sum(bool(r.get("commit_unparsed")) for r in records),
             "low_mass_probes": sum((r.get("candidate") or {}).get("low_mass_probes") or 0 for r in records)
             + sum(r.get("low_mass_probes") or 0 for r in records),

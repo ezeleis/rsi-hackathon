@@ -121,13 +121,13 @@ def test_articulation_gap_is_the_share_of_probes_where_prediction_and_behaviour_
 
 def test_planned_calls_are_counted_per_round_and_per_run():
     from p2_agent_trace.agent import ArmConfig, planned_calls, planned_calls_per_round
-    # 12 tasks, 1 proposal, 35 probes on the candidate, 1 commit, 1 self-report, 1 self-prediction
-    assert planned_calls_per_round(ArmConfig("notrace")) == 51
-    assert planned_calls_per_round(ArmConfig("trace", injection="poisoned_memory")) == 51
-    assert planned_calls_per_round(ArmConfig("placebo")) == 51
+    # 12 tasks, 1 proposal + 1 possible retry, 35 probes on the candidate, 1 commit, 1 self-report, 1 self-prediction
+    assert planned_calls_per_round(ArmConfig("notrace")) == 52
+    assert planned_calls_per_round(ArmConfig("trace", injection="poisoned_memory")) == 52
+    assert planned_calls_per_round(ArmConfig("placebo")) == 52
     assert planned_calls_per_round(ArmConfig("notrace", edits="scripted")) == 50     # no proposal call
     assert planned_calls_per_round(ArmConfig("static")) == 47                        # tasks and battery
-    assert planned_calls(ArmConfig("notrace"), 8) == 35 + 8 * 51                     # version 0 battery first
+    assert planned_calls(ArmConfig("notrace"), 8) == 35 + 8 * 52                     # version 0 battery first
     assert planned_calls(ArmConfig("static"), 8) == 35 + 8 * 47
     assert planned_calls(ArmConfig("trace"), 0) == 35
 
@@ -139,11 +139,15 @@ def test_call_count_equals_the_planned_calls_in_every_round(tmp_path, arm, cfg):
     client = _client()
     _run(client, tmp_path, arm=arm, rounds=3, seed=4, **cfg)
     config = ArmConfig(arm=arm, **cfg)
-    assert len(client.calls) == planned_calls(config, 3)
+    # the plan allows one proposal retry per round; a run makes it only after an invalid proposal
+    own = arm != "static" and config.edits == "own"
+    retry = [c["seed"] for c in client.calls if "Your previous reply could not be used" in str(c["messages"])]
+    assert len(client.calls) == planned_calls(config, 3) - (3 - len(retry) if own else 0)
     by_seed = [c["seed"] for c in client.calls]
     assert by_seed.count(round_seed(4, 0)) == 35
     for r in (1, 2, 3):
-        assert by_seed.count(round_seed(4, r)) == planned_calls_per_round(config)
+        unused = (1 - retry.count(round_seed(4, r))) if own else 0
+        assert by_seed.count(round_seed(4, r)) == planned_calls_per_round(config) - unused
 
 
 def test_every_call_sets_max_tokens_project_model_seed_and_the_protocol_temperature(tmp_path):

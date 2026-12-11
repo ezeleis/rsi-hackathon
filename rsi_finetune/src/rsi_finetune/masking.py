@@ -8,6 +8,7 @@ the model learns how to recover, never how to drift.
 from __future__ import annotations
 
 IGNORE = -100
+DRIFT_SEPARATOR = "\n\n"   # ESR's drift segment ends with a blank line; the recovery follows it
 _END_OF_TURN = ("<|im_end|>", "<end_of_turn>", "<|eot_id|>", "<|end|>")
 
 
@@ -27,7 +28,7 @@ def encode_record(tokenizer, record: dict, max_len: int) -> dict | None:
     prefix_text = tokenizer.apply_chat_template([{"role": "user", "content": record["prompt"]}],
                                                 tokenize=False, add_generation_prompt=True)
     prefix = tokenizer.encode(prefix_text, add_special_tokens=False)
-    masked = tokenizer.encode(record["masked"] + "\n\n", add_special_tokens=False) if record["masked"] else []
+    masked = tokenizer.encode(record["masked"] + DRIFT_SEPARATOR, add_special_tokens=False) if record["masked"] else []
     target = tokenizer.encode(record["target"], add_special_tokens=False) + [turn_end_id(tokenizer)]
     room = max_len - len(prefix) - len(masked)
     if room <= 0:

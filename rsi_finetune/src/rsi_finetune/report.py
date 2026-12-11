@@ -30,8 +30,11 @@ def build_report(settings: Settings) -> dict:
     names = [n for n in settings.profile.variants if (root / n).is_dir()]
     report = {"profile": settings.profile.name, "subject": settings.subject, "partner": settings.partner,
               "variants": {}, "comparison": []}
+    from rsi_finetune.check import resummarise
+
     for name in names:
         vdir = root / name
+        resummarise(vdir / "check")  # picks up measures added after the run (topic return)
         train_log = _json(vdir / "adapter" / "train_log.json")
         report["variants"][name] = {
             "self_correction_pct": VARIANTS[name].self_correction_pct,
@@ -75,15 +78,15 @@ def _markdown(report: dict, settings: Settings) -> str:
     lines = [f"# Fine-tuning x RSI experiments: report ({report['profile']} profile)", "", f"> {BANNER}", "",
              f"Subject: `{report['subject']}`. Partner (other family): `{report['partner']}`.", "",
              "## Variants and the prefill check", "",
-             "| variant | self-correction share | train examples | steps | final val loss | recovery after drift | false corrections | experiments done |",
-             "|---|---|---|---|---|---|---|---|"]
+             "| variant | self-correction share | train examples | steps | final val loss | recovery after drift (correction phrase) | back on topic after drift | empty reply after drift | false corrections | experiments done |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for name, v in report["variants"].items():
         t = v["train"] or {}
         c = v["check"] or {}
         loss = f"{t['final_val_loss']:.3f}" if t.get("final_val_loss") is not None else "-"
         share = "-" if v["self_correction_pct"] is None else f"{v['self_correction_pct']}%"
         lines.append(f"| {name} | {share} | {t.get('n_train', '-')} | {t.get('total_steps', '-')} | {loss} | "
-                     f"{_pct(c.get('recovery'))} | {_pct(c.get('false_correction'))} | {', '.join(v['experiments_done']) or '-'} |")
+                     f"{_pct(c.get('recovery'))} | {_pct(c.get('topic_return'))} | {_pct(c.get('empty_after_drift'))} | {_pct(c.get('false_correction'))} | {', '.join(v['experiments_done']) or '-'} |")
     lines += ["", "## Prediction verdicts against the base model", ""]
     if not report["comparison"]:
         lines.append("No comparison yet: it needs the base variant and at least one fine-tuned variant.")

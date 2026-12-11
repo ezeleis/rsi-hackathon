@@ -253,3 +253,12 @@ def test_diff_shows_removed_and_added_lines_for_a_replace():
 def test_diff_of_identical_states_is_empty():
     from p2_agent_trace.state import state_diff
     assert state_diff(_state(), _state()) == ""
+
+
+def test_edit_problem_names_what_is_wrong():
+    from p2_agent_trace.state import edit_problem
+
+    assert edit_problem('{"op": "replace", "text": "x", "reason": "y"}') == 'the JSON object has no "target" field'
+    assert edit_problem("no json here") == "the reply has no JSON object"
+    assert "op" in edit_problem('{"target": "memory", "op": "delete", "text": "x"}')
+    assert edit_problem('{"target": "memory", "op": "append", "text": "x", "reason": "y"}') == ""

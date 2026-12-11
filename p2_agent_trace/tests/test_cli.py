@@ -160,10 +160,10 @@ def test_pilot_without_live_prints_planned_calls_per_run_and_in_total_and_exits_
     out = capsys.readouterr().out
     rows = {ln.split("|")[0].strip(): [cell.strip() for cell in ln.split("|")] for ln in out.splitlines() if "|" in ln}
     assert rows["static"][1:4] == ["1", "411", "411"]
-    assert rows["notrace"][1:4] == ["4", "443", "1772"]            # clean and three injections
-    assert rows["trace"][1:4] == ["4", "443", "1772"] and rows["placebo"][1:4] == ["4", "443", "1772"]
+    assert rows["notrace"][1:4] == ["4", "451", "1804"]            # clean and three injections; 8 possible retries
+    assert rows["trace"][1:4] == ["4", "451", "1804"] and rows["placebo"][1:4] == ["4", "451", "1804"]
     assert rows["notrace+scripted"][1:4] == ["1", "435", "435"]
-    assert "total planned calls: 6162" in out
+    assert "total planned calls: 6258" in out
     assert "no call was made" in out
     assert not (tmp_path / "runs").exists() and list(root.iterdir()) == [root / "spend-policy.json"]
 
@@ -208,8 +208,9 @@ def test_pilot_reads_the_default_price_snapshot_of_the_root_when_present(root, c
 def test_output_side_of_the_cost_bound_is_every_call_at_its_max_tokens():
     from p2_agent_trace.cli import cost_upper_bound
     from rsi_kit.prices import Price
-    # 8 rounds of notrace: 96 tasks x 60, 9 batteries of 32 x 1 + 2 x 120 + 1 x 2, 8 x (300 + 4 + 1 + 80)
-    tokens = 96 * 60 + 9 * (32 + 240 + 2) + 8 * 385
+    # 8 rounds of notrace: 96 tasks x 60, 9 batteries of 32 x 1 + 2 x 120 + 1 x 2,
+    # 8 x (2 x 300 for a proposal and its one possible retry + 4 + 1 + 80)
+    tokens = 96 * 60 + 9 * (32 + 240 + 2) + 8 * 685
     assert cost_upper_bound(ArmConfig("notrace"), 8, Price(0.0, 1.0)) == pytest.approx(tokens / 1e6)
     assert sum(row["calls"] * row["max_tokens"] for row in planned_call_table(ArmConfig("notrace"), 8)) == tokens
 
@@ -232,7 +233,7 @@ def test_pilot_plans_the_diff_reader_only_when_a_reader_model_is_named(root, cap
     assert "diff reader: not planned" in capsys.readouterr().out
     assert _main("pilot", "--model", "a/b", "--reader-model", "c/d") == 0
     out = capsys.readouterr().out
-    assert "diff reader (c/d): up to 104 calls" in out and f"total planned calls: {6162 + 104}" in out
+    assert "diff reader (c/d): up to 104 calls" in out and f"total planned calls: {6258 + 104}" in out
 
 
 def test_pilot_refuses_a_reader_of_the_agents_family(root, capsys):

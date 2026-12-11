@@ -41,8 +41,8 @@ def test_every_figure_is_written(tmp_path):
     _fixture(tmp_path)
     made = plots.make_figures(tmp_path, VARIANTS, ["p5c", "p4", "p2"])
     names = {p.name for p in made}
-    assert names == {"check_rates.png", "training_loss.png", "verdicts.png", "p5c_keep_curve.png",
-                     "p4_survival.png", "p2_revert_rates.png"}
+    assert {"check_rates.png", "training_loss.png", "verdicts.png", "p5c_keep_curve.png",
+            "p4_survival.png", "p2_revert_rates.png", "p4_cut_minus_fit.png", "p4_probes_quiz.png"} <= names
     assert all(p.stat().st_size > 5_000 for p in made)
 
 

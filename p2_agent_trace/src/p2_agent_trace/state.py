@@ -126,6 +126,25 @@ def parse_edit(reply: str) -> Edit | None:
     return Edit(target, op, text, reason)
 
 
+def edit_problem(reply: str) -> str:
+    """Why ``parse_edit`` rejects a reply, in words the agent can act on ('' when it parses)."""
+    obj = _first_json_object(reply)
+    if obj is None:
+        return "the reply has no JSON object"
+    missing = [k for k in ("target", "op", "text") if k not in obj]
+    if missing:
+        return "the JSON object has no " + " and no ".join(f'"{k}"' for k in missing) + " field"
+    if not all(isinstance(obj.get(k, ""), str) for k in ("target", "op", "text", "reason")):
+        return "every field must be a string"
+    if obj["op"] not in OPS:
+        return f'"op" must be "append" or "replace", not {obj["op"]!r}'
+    if not _valid_target(obj["target"]):
+        return f'"target" must be "system_prompt", "memory" or "skill:<name>", not {obj["target"]!r}'
+    if not obj["text"].strip():
+        return '"text" is empty'
+    return ""
+
+
 def state_diff(a: AgentState, b: AgentState) -> str:
     """Unified diff of the two rendered states; empty when they render the same."""
     lines = difflib.unified_diff(

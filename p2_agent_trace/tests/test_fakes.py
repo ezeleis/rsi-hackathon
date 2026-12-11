@@ -181,7 +181,9 @@ def test_a_whole_run_with_the_simulated_agent_makes_the_planned_calls_at_most(tm
     run_dir = run_agent(client, cfg, model=FAKE_MODEL, seed=1, rounds=8, threshold=0.01, runs_dir=tmp_path)
     result = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
     # an invalid proposal skips the candidate's battery (35 calls) and the commit call
-    assert len(client.calls) == planned_calls(cfg, 8) - 36 * result["rounds_without_candidate"]
+    # the plan counts a possible retry in every round; a real run makes one only after an invalid proposal
+    retries = result.get("proposals_invalid_first_try", 0)
+    assert len(client.calls) == planned_calls(cfg, 8) - 36 * result["rounds_without_candidate"] - (8 - retries)
     assert result["rounds_without_candidate"] <= result["proposals_invalid"]
     assert result["versions"] == len(load_versions(run_dir))
     assert {c["seed"] for c in client.calls} == {round_seed(1, r) for r in range(9)}
