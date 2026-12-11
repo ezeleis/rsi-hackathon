@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 
 [manifest]
@@ -365,6 +365,12 @@ wheels = [
 name = "results-page"
 version = "0.1.0"
 source = { editable = "results_page" }
+dependencies = [
+    { name = "rsi-kit" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "rsi-kit", editable = "rsi_kit" }]
 
 [[package]]
 name = "rsi-kit"
