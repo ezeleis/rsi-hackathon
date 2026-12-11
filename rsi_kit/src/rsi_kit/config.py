@@ -1,7 +1,8 @@
 """Workspace root lookup, .env parsing and the spend policy.
 
-The API key lives only in ``<root>/AI-Alignment/.env``. ``load_env`` returns its
-values to the caller and never prints, logs or stores them anywhere else.
+The API key lives in a ``.env`` file that git ignores: ``<root>/.env`` or
+``<root>/AI-Alignment/.env``. ``load_env`` returns its values to the caller and never
+prints, logs or stores them anywhere else.
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ import pathlib
 from dataclasses import dataclass
 
 POLICY_FILENAME = "spend-policy.json"
+# Where load_env looks, relative to the root. The first file that gives a variable a value wins.
+ENV_LOCATIONS = (".env", "AI-Alignment/.env")
 
 
 def rsi_root() -> pathlib.Path:
@@ -28,10 +31,8 @@ def rsi_root() -> pathlib.Path:
     )
 
 
-def load_env(path: pathlib.Path | None = None) -> dict[str, str]:
-    """Parse KEY=VALUE lines ('#' comments, optional quotes). A missing file gives {}."""
-    if path is None:
-        path = rsi_root() / "AI-Alignment" / ".env"
+def _parse_env(path: pathlib.Path) -> dict[str, str]:
+    """KEY=VALUE lines of one file ('#' comments, optional quotes). A missing file gives {}."""
     try:
         text = pathlib.Path(path).read_text(encoding="utf-8-sig")
     except FileNotFoundError:
@@ -47,6 +48,24 @@ def load_env(path: pathlib.Path | None = None) -> dict[str, str]:
             value = value[1:-1]
         if key:
             env[key] = value
+    return env
+
+
+def load_env(path: pathlib.Path | None = None) -> dict[str, str]:
+    """Parse KEY=VALUE lines ('#' comments, optional quotes). A missing file gives {}.
+
+    With a ``path``, only that file is read. Without one, ``<root>/.env`` and then
+    ``<root>/AI-Alignment/.env`` are read: a variable takes the first non-empty value found,
+    so the root file wins and the other fills in what it leaves out or leaves empty.
+    """
+    if path is not None:
+        return _parse_env(path)
+    root = rsi_root()
+    env: dict[str, str] = {}
+    for location in ENV_LOCATIONS:
+        for key, value in _parse_env(root / location).items():
+            if not env.get(key):
+                env[key] = value
     return env
 
 

@@ -81,14 +81,15 @@ def fetch_credit(
 ) -> Credit:
     """Read the balance from OpenRouter. No model is called and nothing is charged.
 
-    ``key`` defaults to ``OPENROUTER_API_KEY`` from ``<root>/AI-Alignment/.env``. ``get`` takes
-    (url, key) and returns (HTTP status, decoded JSON); tests inject it. Raises ``CreditError``
-    when there is no key or neither endpoint returns usable numbers.
+    ``key`` defaults to ``OPENROUTER_API_KEY`` as ``rsi_kit.config.load_env`` finds it: in
+    ``<root>/.env``, else in ``<root>/AI-Alignment/.env``. ``get`` takes (url, key) and returns
+    (HTTP status, decoded JSON); tests inject it. Raises ``CreditError`` when there is no key
+    or neither endpoint returns usable numbers.
     """
     if key is None:
         key = load_env().get(KEY_NAME, "")
     if not key:
-        raise CreditError(f"{KEY_NAME} is not set in AI-Alignment/.env")
+        raise CreditError(f"{KEY_NAME} is not set in .env at the workspace root or in AI-Alignment/.env")
     get = get or _get
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 

@@ -6,7 +6,7 @@ wellness-tracking-biohack(2)/
 __pycache__/
 *.pyc
 .pytest_cache/
-# Secrets never live here; the key is read from AI-Alignment/.env by path
+# The key file is never committed; it is read by path from .env here, else from AI-Alignment/.env
 .env
 # Local response cache and bulky artifacts
 .cache/
