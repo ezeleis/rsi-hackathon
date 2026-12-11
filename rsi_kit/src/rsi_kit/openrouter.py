@@ -429,6 +429,53 @@ def _is_cost(value: object) -> bool:
     )
 
 
+def _plain_word(value: object) -> str:
+    """A finish reason as given when it is one short plain word; otherwise a placeholder.
+    
+    Nothing free-form from a response may reach an error message, so anything else is not shown.
+    """
+    if value is None:
+        return "none"
+    if (
+        isinstance(value, str)
+        and 0 < len(value) <= 40
+        and all((ch.isascii() and ch.isalnum()) or ch in "_-." for ch in value)
+    ):
+        return value
+    return "unreadable"
+
+def _empty_reply_detail(choice: object, usage: object, max_tokens: int) -> str:
+    """Why a chat reply has no text, for the error message: its shape and counts, never its text.
+    
+    Parts are joined with "; " and hold no colon, so a caller that reads the end of the message
+    for an HTTP status is not misled.
+    """
+    if not isinstance(choice, dict):
+        return "no choices in the response"
+    finish = choice.get("finish_reason")
+    parts = [f"finish_reason {_plain_word(finish)}"]
+    native = choice.get("native_finish_reason")
+    if native is not None and native != finish:
+        parts.append(f"native_finish_reason {_plain_word(native)}")
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        parts.append("no message")
+    else:
+        content = message.get("content")
+        parts.append("content null" if content is None else f"content of type {type(content).__name__}")
+        for field in ("reasoning", "refusal", "tool_calls"):
+            if message.get(field):
+                parts.append(f"{field} present")
+    usage = usage if isinstance(usage, dict) else {}
+    completion = _token_count(usage.get("completion_tokens"), -1)
+    if completion >= 0:
+        parts.append(f"{completion} completion tokens of at most {max_tokens}")
+    details = usage.get("completion_tokens_details")
+    reasoning = _token_count(details.get("reasoning_tokens"), -1) if isinstance(details, dict) else -1
+    if reasoning >= 0:
+        parts.append(f"{reasoning} reasoning tokens")
+    return "; ".join(parts)
+
 def _token_count(value: object, default: int) -> int:
     if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
