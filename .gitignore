@@ -24,3 +24,7 @@ prices.json
 
 # The drum pad and play-along: a local folder for fun, not part of this repository
 p3_drums/
+
+# Fine-tuning experiment outputs (adapters, caches, reports); kept on the machine or Kaggle version that made them
+outputs/
+rsi_ft_out/

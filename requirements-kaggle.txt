@@ -1,0 +1,9 @@
+# GPU-side dependencies for rsi_finetune. torch comes with the Kaggle image (and most CUDA images).
+transformers>=4.44,<5
+accelerate>=0.30
+peft>=0.11
+huggingface_hub>=0.23
+# Already in the Kaggle image; listed for other machines.
+httpx>=0.27
+numpy
+matplotlib
