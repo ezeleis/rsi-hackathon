@@ -24,3 +24,4 @@ prices.json
 
 # The drum pad and play-along: a local folder for fun, not part of this repository
 p3_drums/
+.aider*
