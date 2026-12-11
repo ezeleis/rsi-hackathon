@@ -252,6 +252,8 @@ variants/<variant>/
     p5c/  p4/  p2/                  each project's own runs, aggregate, summary.md and figures
     variant.json                    timings and call counts
 report/summary.md, comparison.csv, report.json
+report/figures/                     check_rates, training_loss, verdicts, p5c_keep_curve,
+                                    p4_survival, p2_revert_rates (.png; any without data is skipped)
 ```
 
 ## 13. Threats to validity

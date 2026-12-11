@@ -32,7 +32,8 @@ def compare_predictions(base: dict, variant: dict) -> list[dict]:
             "prediction": left.get("text") or right.get("text", ""),
             "base_verdict": left.get("verdict"),
             "variant_verdict": right.get("verdict"),
-            "changed": left.get("verdict") != right.get("verdict"),
+            # Only a verdict present on both sides can have changed; a missing side is not a change.
+            "changed": None not in (left.get("verdict"), right.get("verdict")) and left.get("verdict") != right.get("verdict"),
             "base_numbers": left.get("numbers", ""),
             "variant_numbers": right.get("numbers", ""),
         })

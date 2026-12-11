@@ -20,6 +20,7 @@ def test_compare_marks_changes_and_missing_ids():
     assert [r["id"] for r in rows] == ["S1", "S2", "S3"]
     assert by_id["S1"]["changed"] and by_id["S1"]["variant_verdict"] == "fails"
     assert by_id["S2"]["variant_verdict"] is None and by_id["S3"]["base_verdict"] is None
+    assert not by_id["S2"]["changed"] and not by_id["S3"]["changed"]  # a missing side is not a change
 
 
 def test_empty_aggregate():

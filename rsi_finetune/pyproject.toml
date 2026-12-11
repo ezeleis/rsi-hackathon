@@ -3,7 +3,7 @@ name = "rsi-finetune"
 version = "0.1.0"
 description = "ESR-style LoRA fine-tuning (masked self-correction data) feeding the P2, P4 and P5c experiments."
 requires-python = ">=3.10"
-dependencies = ["rsi-kit", "rsi-local", "p2-agent-trace", "p4-retelling", "p5c-successor-choice"]
+dependencies = ["rsi-kit", "rsi-local", "p2-agent-trace", "p4-retelling", "p5c-successor-choice", "matplotlib>=3.7"]
 
 [project.optional-dependencies]
 # GPU-side; Kaggle ships torch. Installed by run.ipynb / scripts/run_experiment.sh from requirements-kaggle.txt.

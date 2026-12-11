@@ -51,6 +51,13 @@ def build_report(settings: Settings) -> dict:
 
     out = settings.out / "report"
     out.mkdir(parents=True, exist_ok=True)
+    try:
+        from rsi_finetune.plots import make_figures
+        figures = make_figures(settings.out, names, list(settings.profile.experiments))
+        report["figures"] = [str(p.relative_to(out)) for p in figures]
+    except ImportError as exc:  # matplotlib missing: the tables still get written
+        report["figures"] = []
+        report["figures_error"] = str(exc)
     (out / "report.json").write_text(json.dumps(report, indent=2, default=str))
     with (out / "comparison.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=["experiment", "variant", "id", "prediction", "base",
@@ -85,6 +92,8 @@ def _markdown(report: dict, settings: Settings) -> str:
         for r in report["comparison"]:
             lines.append(f"| {r['experiment']} | {r['variant']} | {r['id']} | {r['base_verdict']} | {r['variant_verdict']} | "
                          f"{'yes' if r['changed'] else ''} |")
+    if report.get("figures"):
+        lines += ["", "## Figures", ""] + [f"![{pathlib.Path(f).stem}]({f})" for f in report["figures"]]
     lines += ["", "## Per-experiment summaries", ""]
     for name in report["variants"]:
         for experiment in settings.profile.experiments:
