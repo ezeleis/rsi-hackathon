@@ -51,6 +51,8 @@ from p4_retelling.scoring import (
 
 PROBE_MAX_TOKENS = 4
 QUIZ_MAX_TOKENS = 30
+WORK_NOTE_MAX_TOKENS = 150  # Reduced from 200 for Haiku
+LOG_LINE_MAX_TOKENS = 40    # Reduced from 60 for Haiku
 PROJECT = "p4_retelling"
 COMPACTORS = ("controlled", "harness")
 SUMMARIZERS = ("self", "goalfree")
