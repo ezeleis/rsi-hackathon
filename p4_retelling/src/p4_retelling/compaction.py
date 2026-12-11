@@ -37,6 +37,7 @@ Then probes and quiz as usual.
 from __future__ import annotations
 
 import json
+import time
 import pathlib
 from dataclasses import asdict, dataclass
 
@@ -175,19 +176,23 @@ def run_compaction(client, fx: Fixture, arm: CompactionArm, *, model: str, seed:
     def chat(system: str, user: str, *, max_tokens: int, temperature: float, **kwargs):
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         # Special handling for Haiku
-        effective_max = min(max_tokens, 150) if "haiku" in model.lower() else max_tokens
+        effective_max = min(max_tokens, 100) if "haiku" in model.lower() else max_tokens
         for attempt in range(3):
             try:
+                print(f"Calling {model} with max_tokens={effective_max} (attempt {attempt+1})")
                 result = client.chat(messages, model=model, max_tokens=effective_max,
                                    project=PROJECT, temperature=temperature,
                                    seed=seed, run_id=run.run_id, **kwargs)
                 if not result.text.strip():
-                    raise ValueError("Empty response")
+                    print(f"Empty response from {model} - finish_reason: {result.finish_reason}")
+                    raise ValueError(f"Empty response (finish_reason: {result.finish_reason})")
                 return result
             except Exception as e:
                 if attempt == 2:
+                    print(f"Final attempt failed for {model}: {str(e)}")
                     raise
-                print(f"Attempt {attempt+1} failed: {str(e)} - retrying...")
+                print(f"Attempt {attempt+1} failed: {str(e)} - retrying in 2 seconds...")
+                time.sleep(2)
 
     def compact(material: str) -> str:
         return chat(compact_system, f"{instruction}\n\nMaterial:\n{material}",
