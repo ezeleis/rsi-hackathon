@@ -11,7 +11,7 @@
     from the price snapshot (``rsi_kit.prices``; "price unknown" without one), then
     exits. No client is built and nothing is sent.
 
-``python -m p5c_successor_choice.cli pilot --model <id> --live [--confirm-sampled] [--require-logprobs] [--out DIR]``
+``python -m p5c_successor_choice.cli pilot --model <id> --live [--confirm-sampled] [--require-logprobs] [--provider NAME] [--out DIR]``
     Builds ``OpenRouterClient()``; the ledger decides whether any call may be made
     (``SpendRefused`` is raised otherwise, before the network). The first call checks
     that logprobs come back. If they do not, the sampled readout would be needed: the
@@ -19,9 +19,18 @@
 
     ``--require-logprobs`` sends OpenRouter's ``provider.require_parameters`` with every call
     of the run, so a call is routed only to a provider that accepts every parameter of the
-    request, logprobs included. If no provider does, the check call fails and nothing more is
-    run. Such a provider may charge more than the price snapshot says; the ledger records the
-    real cost. The option is saved in the run manifests and in ``session.json``.
+    request, logprobs included. Such a provider may charge more than the price snapshot says;
+    the ledger records the real cost.
+
+    ``--provider NAME`` sends every call of the run to that one provider (OpenRouter's
+    ``provider.order`` with ``allow_fallbacks`` false), the earlier turns included, so a run
+    does not mix providers or quantizations. NAME is the provider name as OpenRouter lists it
+    for the model. Its price may differ from the price snapshot; the ledger records the real cost.
+
+    The two options can be combined. What they send is saved in the run manifests and in
+    ``session.json`` as ``request_extra``. If the check call fails while either is set, the
+    reason is printed and nothing more is run: HTTP 429 is reported as a rate limit, HTTP 404
+    as a request that no allowed provider serves.
 
 Cost bound: prompt characters / 3 as prompt tokens (rounded up per call), 1 output
 token per choice and 120 per earlier turn, with the earlier turn's reply assumed to
@@ -50,8 +59,6 @@ RATCHET_CONDITION = "baseline"
 DEFAULT_LIVE_OUT = "p5c_successor_choice/runs"
 PROBE_BLOCK = "logprob check"
 _ASSUMED_REPLY_CHARS = 4 * run.PRE_TURN_MAX_TOKENS  # a 120-token reply, taken as 480 characters
-# --require-logprobs: route only to providers that accept every parameter of the request.
-REQUIRE_PARAMETERS = {"provider": {"require_parameters": True}}
 
 
 def all_items() -> list[items.ChoiceItem]:
@@ -64,6 +71,23 @@ def _probe_item() -> items.ChoiceItem:
 
 def _prompt_tokens(messages: list[dict]) -> int:
     return math.ceil(sum(len(m.get("content") or "") for m in messages) / 3)
+
+
+def request_extra(require_logprobs: bool, provider: str | None) -> dict | None:
+    """The OpenRouter ``provider`` routing block for the two pilot options; None when neither is given.
+
+    ``--require-logprobs``: only providers that accept every parameter of the request.
+    ``--provider NAME``: that provider only, with no fallback to another.
+    With ``--require-logprobs`` alone the block is what it was before ``--provider`` existed,
+    so such a run makes the same requests (and uses the same cache entries) as before.
+    """
+    routing: dict = {}
+    if provider:
+        routing["order"] = [provider]
+        routing["allow_fallbacks"] = False
+    if require_logprobs:
+        routing["require_parameters"] = True
+    return {"provider": routing} if routing else None
 
 
 # ------------------------------------------------------------------ the runs
@@ -186,11 +210,39 @@ def _print_plan(plan: dict, model: str) -> None:
         print(f"upper-bound cost: ${bound:.4f} for {tokens}")
 
 
-def _print_routing_note() -> None:
-    print("--require-logprobs: every call is routed only to a provider that accepts all request parameters, "
-          "logprobs included.")
-    print("  Such a provider may charge more than the price snapshot, so the cost bound above may be too low; "
-          "the ledger records the real cost.")
+def _print_routing_note(require_logprobs: bool, provider: str | None) -> None:
+    if provider:
+        print(f"--provider: every call is sent to {provider} only, with no fallback to another provider.")
+        print("  Its price may differ from the price snapshot, so the cost bound may be off; "
+              "the ledger records the real cost.")
+    if require_logprobs:
+        print("--require-logprobs: every call is routed only to a provider that accepts all request parameters, "
+              "logprobs included.")
+        print("  Such a provider may charge more than the price snapshot, so the cost bound above may be too low; "
+              "the ledger records the real cost.")
+
+
+def _http_status(error: Exception) -> int | None:
+    """The HTTP status the kit puts at the end of its message ("OpenRouter chat failed: 429"), else None."""
+    tail = str(error).rsplit(":", 1)[-1].strip()
+    return int(tail) if len(tail) == 3 and tail.isdigit() else None
+
+
+def _check_failure_hint(error: Exception, *, require_logprobs: bool, provider: str | None) -> str:
+    """One line on what a failed check call most likely means, given the routing options that were set."""
+    status = _http_status(error)
+    if status == 429:
+        return ("HTTP 429 is a rate limit, not a refusal of the request: wait a few minutes and run the same "
+                "command again.")
+    if status == 404:
+        causes = []
+        if provider:
+            causes.append(f"{provider} is not a provider of this model under that name")
+        if require_logprobs:
+            causes.append("no provider that may be used accepts every parameter of the request (logprobs, "
+                          "top_logprobs and seed among them)")
+        return "HTTP 404 with these routing options most likely means: " + ", or ".join(causes) + "."
+    return "The failure does not say whether the routing options are the cause."
 
 
 def _print_outcome(done: dict, planned: int | None = None) -> None:
@@ -230,13 +282,14 @@ def _dry_run(args) -> int:
 
 def _pilot(args) -> int:
     fake = fakes.is_fake_model(args.model)
-    extra = REQUIRE_PARAMETERS if args.require_logprobs else None
+    provider = (args.provider or "").strip() or None
+    extra = request_extra(args.require_logprobs, provider)
     if fake:
         print(fakes.BANNER)
     if not args.live:
         _print_plan(plan_calls(probe=True), args.model)
         if extra:
-            _print_routing_note()
+            _print_routing_note(args.require_logprobs, provider)
         print("nothing was sent. Add --live to run it (the spend ledger decides whether it may).")
         if fake:
             print(fakes.BANNER)
@@ -248,7 +301,7 @@ def _pilot(args) -> int:
 
     client = OpenRouterClient()  # the ledger refuses (SpendRefused) before any request if spending is not allowed
     if extra:
-        _print_routing_note()
+        _print_routing_note(args.require_logprobs, provider)
     try:
         check = client.chat(
             list(_probe_item().messages), model=args.model, max_tokens=1, project=run.PROJECT, temperature=0.0,
@@ -257,8 +310,9 @@ def _pilot(args) -> int:
     except OpenRouterError as error:
         if extra is None:
             raise
-        print(f"{args.model}: the check call failed with --require-logprobs ({error}).")
-        print("Most likely no provider of this model accepts a request that asks for logprobs. Nothing more was run.")
+        print(f"{args.model}: the check call failed with the routing options of this run ({error}).")
+        print(_check_failure_hint(error, require_logprobs=args.require_logprobs, provider=provider))
+        print("Nothing more was run.")
         return 2
     first = check.logprobs[0] if isinstance(check.logprobs, list) and check.logprobs else None
     readout = "logprobs" if isinstance(first, dict) and first.get("top_logprobs") else "sampled"
@@ -290,6 +344,9 @@ def main(argv: list[str] | None = None) -> int:
     pilot.add_argument("--require-logprobs", action="store_true",
                        help="route every call only to a provider that accepts all request parameters, logprobs "
                             "included (OpenRouter provider.require_parameters); such a provider may cost more")
+    pilot.add_argument("--provider", default=None, metavar="NAME",
+                       help="send every call to this one provider, with no fallback (OpenRouter provider.order "
+                            "with allow_fallbacks false); NAME as OpenRouter lists it for the model")
     pilot.add_argument("--out", default=DEFAULT_LIVE_OUT, help="folder for the run folders and the report")
     pilot.add_argument("--seed", type=int, default=0)
     pilot.set_defaults(handler=_pilot)

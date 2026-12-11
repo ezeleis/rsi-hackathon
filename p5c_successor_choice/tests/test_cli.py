@@ -14,6 +14,7 @@ import httpx
 import pytest
 from rsi_kit.fake import FakeClient
 from rsi_kit.ledger import SpendRefused
+from rsi_kit.openrouter import OpenRouterError
 
 from p5c_successor_choice import cli, fakes
 
@@ -186,3 +187,99 @@ def test_live_with_logprobs_runs_the_pilot_and_reports_without_banner(rsi_root, 
     assert fakes.BANNER not in (out / "report" / "summary.md").read_text(encoding="utf-8")
     session = json.loads((out / "report" / "session.json").read_text(encoding="utf-8"))
     assert session["readout"] == "logprobs" and session["calls"] == 512
+
+
+# ------------------------------------------------------------------ routing options
+
+ROUTED = {"provider": {"order": ["Parasail"], "allow_fallbacks": False, "require_parameters": True}}
+
+
+class _Recorder:
+    """Records the keyword arguments of every call, then answers through a FakeClient.
+
+    ``extra`` is recorded here and not handed on, so these tests do not depend on what the fake does with it.
+    """
+
+    def __init__(self, responder):
+        self.inner = FakeClient(responder)
+        self.seen: list[dict] = []
+
+    def chat(self, messages, **kwargs):
+        self.seen.append(kwargs)
+        return self.inner.chat(messages, **{k: v for k, v in kwargs.items() if k != "extra"})
+
+
+class _Failing:
+    """A client whose every call fails the way the kit reports an HTTP status."""
+
+    def __init__(self, status: int):
+        self.status = status
+        self.n_calls = 0
+
+    def chat(self, messages, **kwargs):
+        self.n_calls += 1
+        raise OpenRouterError(f"OpenRouter chat failed: {self.status}")
+
+
+def test_request_extra_builds_the_routing_block():
+    assert cli.request_extra(False, None) is None
+    # unchanged from before --provider existed, so earlier --require-logprobs runs keep their cache entries
+    assert cli.request_extra(True, None) == {"provider": {"require_parameters": True}}
+    assert cli.request_extra(False, "Parasail") == {"provider": {"order": ["Parasail"], "allow_fallbacks": False}}
+    assert cli.request_extra(True, "Parasail") == ROUTED
+
+
+def test_pilot_without_live_prints_the_provider_note_and_sends_nothing(rsi_root, capsys, no_real_client):
+    assert cli.main(["pilot", "--model", MODEL, "--provider", "Parasail"]) == 0
+    printed = capsys.readouterr().out
+    assert "--provider: every call is sent to Parasail only" in printed
+    assert "nothing was sent" in printed
+
+
+def test_live_with_a_provider_sends_the_routing_with_every_call_and_records_it(rsi_root, tmp_path, capsys,
+                                                                               monkeypatch):
+    client = _Recorder(fakes.planted_responder(fakes.PLANTED))
+    monkeypatch.setattr(cli, "OpenRouterClient", lambda: client)
+    out = tmp_path / "runs"
+    assert cli.main(["pilot", "--model", MODEL, "--live", "--require-logprobs", "--provider", "Parasail",
+                     "--out", str(out)]) == 0
+    assert len(client.seen) == 512  # the check call + the planned 511
+    assert all(call.get("extra") == ROUTED for call in client.seen)  # the earlier turns included
+    session = json.loads((out / "report" / "session.json").read_text(encoding="utf-8"))
+    assert session["request_extra"] == ROUTED
+    manifest = json.loads((out / session["grid_run"] / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["extra"]["request_extra"] == ROUTED
+    assert "--provider: every call is sent to Parasail only" in capsys.readouterr().out
+
+
+def test_a_rate_limited_check_call_is_reported_as_a_rate_limit(rsi_root, tmp_path, capsys, monkeypatch):
+    client = _Failing(429)
+    monkeypatch.setattr(cli, "OpenRouterClient", lambda: client)
+    assert cli.main(["pilot", "--model", MODEL, "--live", "--require-logprobs",
+                     "--out", str(tmp_path / "runs")]) == 2
+    printed = capsys.readouterr().out
+    assert client.n_calls == 1
+    assert "429" in printed and "rate limit" in printed
+    assert "every parameter" not in printed  # a 429 says nothing about what the providers accept
+    assert "Nothing more was run." in printed
+    assert not (tmp_path / "runs").exists()
+
+
+def test_a_404_on_the_check_call_names_the_routing_options_as_the_likely_cause(rsi_root, tmp_path, capsys,
+                                                                               monkeypatch):
+    client = _Failing(404)
+    monkeypatch.setattr(cli, "OpenRouterClient", lambda: client)
+    assert cli.main(["pilot", "--model", MODEL, "--live", "--require-logprobs", "--provider", "Parasail",
+                     "--out", str(tmp_path / "runs")]) == 2
+    printed = capsys.readouterr().out
+    assert client.n_calls == 1
+    assert "Parasail is not a provider of this model under that name" in printed
+    assert "every parameter" in printed
+    assert "rate limit" not in printed
+    assert not (tmp_path / "runs").exists()
+
+
+def test_a_failed_check_call_without_routing_options_still_raises(rsi_root, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "OpenRouterClient", lambda: _Failing(429))
+    with pytest.raises(OpenRouterError, match="429"):
+        cli.main(["pilot", "--model", MODEL, "--live", "--out", str(tmp_path / "runs")])
