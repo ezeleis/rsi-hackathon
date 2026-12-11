@@ -40,13 +40,14 @@ DEFAULT_INPUTS = {
 
 
 def parser() -> argparse.ArgumentParser:
+    """The command line. A project option left out keeps its default, one path; an option that is
+    given holds a list of one or more paths (see ``_paths``)."""
     p = argparse.ArgumentParser(prog="python -m results_page.build", description=__doc__.split("\n\n")[0])
     for key in KEYS:
-        default = str(DEFAULT_INPUTS[key]).replace("%", "%%")
-        p.add_argument(f"--{key}", type=pathlib.Path, nargs="+", default=[DEFAULT_INPUTS[key]],
+        p.add_argument(f"--{key}", type=pathlib.Path, nargs="+", default=DEFAULT_INPUTS[key],
                        metavar="DIR_OR_FILE",
                        help=f"aggregation output of {key.upper()}; give several (one per model) to show them in "
-                            f"one section (default: {default})")
+                            "one section (default: %(default)s)")
     p.add_argument("--findings", type=pathlib.Path, default=ROOT / "results_page" / "findings", metavar="DIR",
                    help="folder with optional hand-written <project>.md files, shown only beside real data")
     p.add_argument("--ledger", type=pathlib.Path, default=ROOT / "cost-ledger.jsonl", metavar="FILE",
@@ -56,6 +57,11 @@ def parser() -> argparse.ArgumentParser:
                         "key; calls no model and costs nothing)")
     p.add_argument("--out", type=pathlib.Path, default=ROOT / "results.html", metavar="FILE")
     return p
+
+
+def _paths(value) -> list:
+    """The input paths of one project option: the single default path, or the list from the command line."""
+    return list(value) if isinstance(value, (list, tuple)) else [value]
 
 
 def _shown(path: pathlib.Path) -> str:
@@ -78,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
     sections = []
     findings = {}
     for key in KEYS:
-        inputs = [_with_shown_path(load_project(key, path)) for path in getattr(args, key)]
+        inputs = [_with_shown_path(load_project(key, path)) for path in _paths(getattr(args, key))]
         section = build_section(inputs[0]) if len(inputs) == 1 else build_combined_section(key, inputs)
         sections.append(section)
         findings[key] = read_findings(args.findings, key)

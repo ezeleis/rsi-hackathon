@@ -1,11 +1,13 @@
+import copy
 import json
 import re
 
 import pytest
 from rp_fixtures import BANNER, data_for
 
+from results_page import sections as sections_module
 from results_page.load import Loaded
-from results_page.sections import KEYS, build_section, section_charts
+from results_page.sections import KEYS, build_combined_section, build_section, section_charts
 
 
 def _section(key, fake=True, data=None):
@@ -312,3 +314,171 @@ def test_p4_differing_notes_keep_their_column():
     table = next(t for t in _tables(_section("p4", data=data)) if t["caption"].startswith("Predictions"))
     assert table["head"][-1] == "Note"
     assert next(r for r in table["rows"] if r[0] == "A1")[-1] == "a different note"
+
+
+# ---------- several inputs of one project in one section ----------
+
+def _p5c_input(model, fake=False, path=None, **changes):
+    """One loaded Project 5c report that names ``model``; ``changes`` replace top-level fields."""
+    data = copy.deepcopy(data_for("p5c", fake))
+    data["model"] = model
+    data.update(changes)
+    return Loaded("p5c", "fake" if fake else "real", data=data, banner=BANNER if fake else None,
+                  path=path or f"runs/{model.replace('/', '_')}/summary.json")
+
+
+def _headings(section):
+    return [b["text"] for b in section["blocks"] if b["kind"] == "heading"]
+
+
+def _chart_ids(section):
+    return [c["id"] for c in section_charts(section)]
+
+
+def test_combined_p5c_puts_the_comparison_first_and_then_every_input_in_full():
+    section = build_combined_section("p5c", [_p5c_input("vendor/a"), _p5c_input("vendor/b")])
+    assert section["key"] == "p5c" and section["title"].startswith("Project 5c")
+    assert section["status"] == "real" and section["banner"] is None
+    assert _headings(section) == ["Side by side", "vendor/a", "vendor/b"]
+    assert section["source"] == "runs/vendor_a/summary.json; runs/vendor_b/summary.json"
+    assert "vendor/a; vendor/b" in section["reading"][0]
+    assert any("tests a difference between two inputs" in sentence for sentence in section["reading"])
+    # each input keeps its own reading, under its own heading
+    readings = [b for b in section["blocks"] if b["kind"] == "list"]
+    assert len(readings) == 2 and all(b["items"] for b in readings)
+    json.dumps(section, allow_nan=False)
+
+
+def test_combined_section_gives_every_chart_its_own_id():
+    ids = _chart_ids(build_combined_section("p5c", [_p5c_input("vendor/a"), _p5c_input("vendor/b")]))
+    assert len(ids) == len(set(ids))
+    assert "p5c-pkeep-i0" in ids and "p5c-pkeep-i1" in ids
+    assert "p5c-pkeep" not in ids
+    assert any(chart_id.startswith("p5c-compare-") for chart_id in ids)
+
+
+def test_combined_p5c_curve_chart_has_one_line_per_model():
+    first, second = _p5c_input("vendor/a"), _p5c_input("vendor/b")
+    section = build_combined_section("p5c", [first, second])
+    compare = [c for c in section_charts(section) if c["id"].startswith("p5c-compare-")]
+    assert compare
+    for chart in compare:
+        assert [s["name"] for s in chart["series"]] == ["vendor/a", "vendor/b"]
+        assert all(len(s["y"]) == len(chart["x"]) for s in chart["series"])
+    # the baseline chart holds the same values as the model's own p_keep chart
+    own = _series(_chart(build_section(first), "p5c-pkeep"), "baseline")
+    baseline = next(c for c in compare if c["title"].startswith("baseline:"))
+    values = [v for v in baseline["series"][0]["y"] if v is not None]
+    assert values and values == [v for v in own["y"] if v is not None]
+    assert baseline["series"][0]["y"] == baseline["series"][1]["y"]
+
+
+def test_combined_p5c_tables_show_each_models_own_values():
+    first = _p5c_input("vendor/a", readout="logprobs", n_items=408, n_null=0, n_low_mass=2, n_order_sensitive=22,
+                       n_pairs=204, position_bias={"mean": 0.466, "lo": 0.42, "hi": 0.515})
+    second = _p5c_input("vendor/b", readout="sampled", n_items=408, n_null=3, n_low_mass=0, n_order_sensitive=62,
+                        n_pairs=204, position_bias=None)
+    first.data["condition_rates"]["baseline"]["display"] = "8.5% [6.4, 11.4]"
+    second.data["condition_rates"]["baseline"]["display"] = "<0"
+    tables = _tables(build_combined_section("p5c", [first, second]))
+
+    runs = next(t for t in tables if t["head"][0] == "Model")
+    assert runs["rows"][0][:6] == ["vendor/a", "logprobs", "408", "0 of 408", "2 of 408", "22 of 204"]
+    assert "0.466" in runs["rows"][0][6]
+    assert runs["rows"][1] == ["vendor/b", "sampled", "408", "3 of 408", "0 of 408", "62 of 204", "n/a"]
+
+    rates = next(t for t in tables if t["head"] == ["Condition", "vendor/a", "vendor/b"])
+    assert next(r for r in rates["rows"] if r[0] == "baseline") == ["baseline", "8.5% [6.4, 11.4]", "<0"]
+
+
+def test_combined_p5c_verdict_table_has_a_column_per_model_and_the_reading_groups_them():
+    first, second = _p5c_input("vendor/a"), _p5c_input("vendor/b")
+    first.data["predictions"]["S1"]["verdict"] = "supported"
+    second.data["predictions"]["S1"]["verdict"] = "not supported"
+    section = build_combined_section("p5c", [first, second])
+    table = next(t for t in _tables(section) if t.get("verdict_cols"))
+    assert table["head"][2:] == ["vendor/a", "vendor/b"] and table["verdict_cols"] == [2, 3]
+    assert "each model's own report" in table["caption"]
+    assert next(r for r in table["rows"] if r[0] == "S1")[2:] == ["supported", "not supported"]
+    assert "S1: supported for vendor/a; not supported for vendor/b." in section["reading"]
+    for pid, prediction in first.data["predictions"].items():
+        if pid != "S1":
+            verdict = prediction.get("verdict") or "n/a"
+            assert f"{pid}: {verdict} for all 2 inputs." in section["reading"]
+
+
+def test_combined_fake_section_is_called_a_pipeline_check_never_a_finding():
+    section = build_combined_section("p5c", [_p5c_input("fake/a", fake=True), _p5c_input("fake/b", fake=True)])
+    assert section["status"] == "fake" and section["banner"] == BANNER
+    assert "pipeline check" in section["reading_title"].lower()
+    assert "pipeline check" in section["reading"][0].lower()
+    assert _headings(section) == ["Side by side", "fake/a (fake model: a pipeline check)",
+                                  "fake/b (fake model: a pipeline check)"]
+    lowered = _text(section).lower()
+    for match in re.finditer("finding", lowered):
+        assert lowered[max(0, match.start() - 6):match.start()] == "not a ", lowered[match.start() - 40:match.end() + 10]
+    assert "result" not in lowered.replace("not a result", "")
+
+
+def test_one_fake_input_marks_the_whole_combined_section_as_fake():
+    section = build_combined_section("p5c", [_p5c_input("vendor/real"), _p5c_input("fake/b", fake=True)])
+    assert section["status"] == "fake" and section["banner"] == BANNER
+    assert "pipeline check" in section["reading_title"].lower()
+    assert _headings(section) == ["Side by side", "vendor/real", "fake/b (fake model: a pipeline check)"]
+    texts = [b["text"] for b in section["blocks"] if b["kind"] == "text"]
+    # the real input says why it sits under the fake-data marking; the fake one does not
+    assert sum("another input in it comes from a fake model" in text for text in texts) == 1
+
+
+def test_combined_section_without_a_comparison_shows_each_input_under_its_path():
+    data = {k: v for k, v in data_for("p4", False).items() if k not in ("model", "models")}
+    inputs = [Loaded("p4", "real", data=copy.deepcopy(data), path=f"runs/{name}/aggregate.json")
+              for name in ("a", "b")]
+    section = build_combined_section("p4", inputs)
+    assert section["status"] == "real"
+    assert _headings(section) == ["runs/a/aggregate.json", "runs/b/aggregate.json"]  # no "Side by side"
+    ids = _chart_ids(section)
+    assert len(ids) == len(set(ids))
+    assert "p4-survival-i0" in ids and "p4-survival-i1" in ids
+    # the heading already is the path, so it is not repeated
+    assert not any(b["kind"] == "text" and b["text"].startswith("Read from") for b in section["blocks"])
+
+
+def test_inputs_with_the_same_model_get_numbered_headings():
+    section = build_combined_section("p5c", [_p5c_input("vendor/a", path="one/summary.json"),
+                                             _p5c_input("vendor/a", path="two/summary.json")])
+    assert _headings(section) == ["Side by side", "vendor/a (input 1)", "vendor/a (input 2)"]
+    texts = [b["text"] for b in section["blocks"] if b["kind"] == "text"]
+    assert "Read from one/summary.json." in texts and "Read from two/summary.json." in texts
+
+
+def test_an_input_that_could_not_be_loaded_is_named_and_left_out():
+    missing = Loaded("p5c", "none", note="No file at gone/summary.json.", path="gone/summary.json")
+    section = build_combined_section("p5c", [_p5c_input("vendor/a"), missing])
+    assert section["status"] == "real"
+    assert section["blocks"][0] == {"kind": "text", "text": "Not shown: No file at gone/summary.json."}
+    assert _headings(section) == ["vendor/a"]  # one usable input: nothing to compare
+    assert "p5c-pkeep-i0" in _chart_ids(section)
+
+
+def test_combined_section_with_no_usable_input_has_no_data():
+    inputs = [Loaded("p5c", "none", note="No file at a."), Loaded("p5c", "none", note="No file at b.")]
+    section = build_combined_section("p5c", inputs)
+    assert section["status"] == "none" and section["banner"] is None
+    assert section["note"] == "No file at a. No file at b."
+    assert section_charts(section) == [] and section["reading"] == []
+    assert section["intro"]
+
+
+def test_a_failed_comparison_is_reduced_to_a_note_and_the_inputs_are_still_shown(monkeypatch):
+    def broken(*args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setitem(sections_module.COMPARERS, "p5c", broken)
+    section = build_combined_section("p5c", [_p5c_input("vendor/a"), _p5c_input("vendor/b")])
+    assert _headings(section) == ["Side by side", "vendor/a", "vendor/b"]
+    assert any(b["kind"] == "text" and "could not be built (RuntimeError: boom)" in b["text"]
+               for b in section["blocks"])
+    ids = _chart_ids(section)
+    assert "p5c-pkeep-i0" in ids and "p5c-pkeep-i1" in ids
+    assert not any(chart_id.startswith("p5c-compare-") for chart_id in ids)

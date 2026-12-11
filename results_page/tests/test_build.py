@@ -1,4 +1,5 @@
 import json
+import pathlib
 import re
 
 from rp_fixtures import data_for
@@ -17,12 +18,25 @@ def _inputs(tmp_path, fake=True, keys=("p1", "p2", "p4", "p5c")):
     return args
 
 
+def _p5c_folder(tmp_path, name, model, fake=False):
+    """A folder holding one Project 5c report that names ``model``; returns its path as text."""
+    folder = tmp_path / name
+    folder.mkdir()
+    data = dict(data_for("p5c", fake), model=model)
+    (folder / DEFAULT_FILES["p5c"]).write_text(json.dumps(data), encoding="utf-8")
+    return str(folder)
+
+
 def _run(tmp_path, args, capsys):
     out = tmp_path / "out" / "results.html"
     code = build.main([*args, "--out", str(out), "--findings", str(tmp_path / "findings"),
                        "--ledger", str(tmp_path / "cost-ledger.jsonl")])
     printed = capsys.readouterr().out
     return code, out, printed
+
+
+def _p5c_section(html):
+    return re.search(r'<section id="p5c".*?</section>', html, re.S).group(0)
 
 
 def test_cli_writes_the_page_and_prints_its_path(tmp_path, capsys):
@@ -99,3 +113,57 @@ def test_defaults_point_at_the_dry_run_outputs_in_the_repository_root():
     assert args.findings == root / "results_page" / "findings"
     assert args.ledger == root / "cost-ledger.jsonl"
     assert args.out == root / "results.html"
+
+
+# ---------- several inputs for one project ----------
+
+def test_a_project_option_takes_one_path_or_several():
+    assert build.parser().parse_args(["--p5c", "a"]).p5c == [pathlib.Path("a")]
+    args = build.parser().parse_args(["--p5c", "a", "b", "--p4", "c"])
+    assert args.p5c == [pathlib.Path("a"), pathlib.Path("b")]
+    assert args.p4 == [pathlib.Path("c")]
+
+
+def test_cli_shows_several_inputs_of_one_project_in_one_section(tmp_path, capsys):
+    args = _inputs(tmp_path, fake=False, keys=("p1", "p2", "p4"))
+    args += ["--p5c", _p5c_folder(tmp_path, "run-a", "vendor/a"), _p5c_folder(tmp_path, "run-b", "vendor/b")]
+    code, out, _ = _run(tmp_path, args, capsys)
+    assert code == 0
+    html = out.read_text(encoding="utf-8")
+    assert html.count('<section id="p5c"') == 1
+    p5c = _p5c_section(html)
+    assert "real data" in p5c and "NOT A RESULT" not in p5c
+    for heading in ("Side by side", "vendor/a", "vendor/b"):
+        assert f'<h3 class="model">{heading}</h3>' in p5c
+    assert p5c.count("<h4>Reading of the numbers</h4>") == 2  # each input keeps its own reading
+    # every figure has its own id, and the embedded chart data holds exactly those ids
+    figure_ids = re.findall(r'<figure class="chart[^"]*" data-chart="([^"]+)"', html)
+    assert len(figure_ids) == len(set(figure_ids))
+    embedded = json.loads(
+        re.search(r'<script type="application/json" id="chart-data">(.*?)</script>', html, re.S).group(1))
+    assert sorted(chart["id"] for chart in embedded["charts"]) == sorted(figure_ids)
+    assert "p5c-pkeep-i0" in figure_ids and "p5c-pkeep-i1" in figure_ids
+    assert any(chart_id.startswith("p5c-compare-") for chart_id in figure_ids)
+
+
+def test_cli_names_an_input_that_is_missing_among_several(tmp_path, capsys):
+    args = _inputs(tmp_path, fake=False, keys=("p1", "p2", "p4"))
+    args += ["--p5c", _p5c_folder(tmp_path, "run-a", "vendor/a"), str(tmp_path / "absent")]
+    code, out, _ = _run(tmp_path, args, capsys)
+    assert code == 0
+    p5c = _p5c_section(out.read_text(encoding="utf-8"))
+    assert "Not shown: No file at" in p5c
+    assert '<h3 class="model">vendor/a</h3>' in p5c
+    assert "Side by side" not in p5c  # one usable input: nothing to compare
+    assert "No data yet." not in p5c
+
+
+def test_cli_marks_a_section_as_fake_when_one_of_its_inputs_is_fake(tmp_path, capsys):
+    args = _inputs(tmp_path, fake=False, keys=("p1", "p2", "p4"))
+    args += ["--p5c", _p5c_folder(tmp_path, "run-real", "vendor/real"),
+             _p5c_folder(tmp_path, "run-fake", "fake/designer", fake=True)]
+    code, out, _ = _run(tmp_path, args, capsys)
+    assert code == 0
+    p5c = _p5c_section(out.read_text(encoding="utf-8"))
+    assert "fake dry run, not a result" in p5c and "NOT A RESULT" in p5c
+    assert "another input in it comes from a fake model" in p5c
