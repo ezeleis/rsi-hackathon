@@ -24,4 +24,10 @@ if [ "${#P4[@]}" -gt 0 ]; then ARGS+=(--p4 "${P4[@]}"); fi
 if [ "${#P2[@]}" -gt 0 ]; then ARGS+=(--p2 "${P2[@]}"); fi
 
 echo "inputs found: ${#P5C[@]} for P5c, ${#P4[@]} for P4, ${#P2[@]} for P2"
+# Get OpenRouter credit if --credit flag was passed
+if [[ " $* " =~ " --credit " ]]; then
+  CREDIT=$(uv run --package rsi-kit python -c "from rsi_kit.openrouter import OpenRouterClient; print(OpenRouterClient()._headers()['X-OpenRouter-Credit'])")
+  ARGS+=(--credit "$CREDIT")
+fi
+
 uv run --package results-page python -m results_page.build ${ARGS[@]+"${ARGS[@]}"} "$@"

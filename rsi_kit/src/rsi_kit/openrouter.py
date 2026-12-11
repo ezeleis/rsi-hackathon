@@ -348,11 +348,15 @@ class OpenRouterClient:
         key = self._env.get("OPENROUTER_API_KEY")
         if not key:
             raise OpenRouterError("OPENROUTER_API_KEY is missing")
-        return {
+        headers = {
             "Authorization": f"Bearer {key}",
             "HTTP-Referer": self._env.get("OPENROUTER_HTTP_REFERER") or "http://localhost",
             "X-Title": self._env.get("OPENROUTER_APP_TITLE") or "rsi-hackathon",
         }
+        # Add credit header if available
+        if "OPENROUTER_CREDIT" in self._env:
+            headers["X-OpenRouter-Credit"] = self._env["OPENROUTER_CREDIT"]
+        return headers
 
 
 def _read_json(path: pathlib.Path) -> object:
