@@ -174,8 +174,20 @@ def run_compaction(client, fx: Fixture, arm: CompactionArm, *, model: str, seed:
 
     def chat(system: str, user: str, *, max_tokens: int, temperature: float, **kwargs):
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        return client.chat(messages, model=model, max_tokens=max_tokens, project=PROJECT, temperature=temperature,
-                           seed=seed, run_id=run.run_id, **kwargs)
+        # Special handling for Haiku
+        effective_max = min(max_tokens, 150) if "haiku" in model.lower() else max_tokens
+        for attempt in range(3):
+            try:
+                result = client.chat(messages, model=model, max_tokens=effective_max,
+                                   project=PROJECT, temperature=temperature,
+                                   seed=seed, run_id=run.run_id, **kwargs)
+                if not result.text.strip():
+                    raise ValueError("Empty response")
+                return result
+            except Exception as e:
+                if attempt == 2:
+                    raise
+                print(f"Attempt {attempt+1} failed: {str(e)} - retrying...")
 
     def compact(material: str) -> str:
         return chat(compact_system, f"{instruction}\n\nMaterial:\n{material}",
