@@ -1,12 +1,16 @@
 """Build results.html from the aggregation outputs on disk.
 
     uv run --package results-page python -m results_page.build
-        [--p1 DIR_OR_FILE] [--p2 DIR_OR_FILE] [--p4 DIR_OR_FILE] [--p5c DIR_OR_FILE]
+        [--p1 DIR_OR_FILE ...] [--p2 DIR_OR_FILE ...] [--p4 DIR_OR_FILE ...] [--p5c DIR_OR_FILE ...]
         [--findings DIR] [--ledger FILE] [--credit] [--out results.html]
 
 The defaults are the fake dry-run outputs, so the page can be built before any real run; point
 an argument at a real-run folder (or its aggregation file) to replace that project's numbers.
 A missing or damaged input gives a "no data yet" section. Prints the path of the page.
+
+A project option takes one path or several. Several paths (one aggregation output per model, for
+example ``--p5c p5c_successor_choice/runs/*/report``) are shown in one section: for Project 5c a
+side-by-side comparison first, then every input in full under its own heading.
 
 ``--credit`` reads the OpenRouter balance once, during the build, and shows it under the spend
 line with the time it was read. It uses the network and the API key, calls no model and costs
@@ -16,13 +20,14 @@ nothing. Without it the build stays offline and the page has no credit line.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime
 import pathlib
 import sys
 
-from results_page.load import load_project, openrouter_credit, read_findings, spend_to_date
+from results_page.load import Loaded, load_project, openrouter_credit, read_findings, spend_to_date
 from results_page.render import render_page
-from results_page.sections import KEYS, build_section
+from results_page.sections import KEYS, build_combined_section, build_section
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]  # results_page/src/results_page/build.py -> repository root
 
@@ -37,8 +42,11 @@ DEFAULT_INPUTS = {
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m results_page.build", description=__doc__.split("\n\n")[0])
     for key in KEYS:
-        p.add_argument(f"--{key}", type=pathlib.Path, default=DEFAULT_INPUTS[key], metavar="DIR_OR_FILE",
-                       help=f"aggregation output of {key.upper()} (default: %(default)s)")
+        default = str(DEFAULT_INPUTS[key]).replace("%", "%%")
+        p.add_argument(f"--{key}", type=pathlib.Path, nargs="+", default=[DEFAULT_INPUTS[key]],
+                       metavar="DIR_OR_FILE",
+                       help=f"aggregation output of {key.upper()}; give several (one per model) to show them in "
+                            f"one section (default: {default})")
     p.add_argument("--findings", type=pathlib.Path, default=ROOT / "results_page" / "findings", metavar="DIR",
                    help="folder with optional hand-written <project>.md files, shown only beside real data")
     p.add_argument("--ledger", type=pathlib.Path, default=ROOT / "cost-ledger.jsonl", metavar="FILE",
@@ -58,15 +66,20 @@ def _shown(path: pathlib.Path) -> str:
         return path.as_posix()
 
 
+def _with_shown_path(loaded: Loaded) -> Loaded:
+    """The loaded input with its path as the page shows it."""
+    if not loaded.path:
+        return loaded
+    return dataclasses.replace(loaded, path=_shown(pathlib.Path(loaded.path)))
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     sections = []
     findings = {}
     for key in KEYS:
-        loaded = load_project(key, getattr(args, key))
-        section = build_section(loaded)
-        if section.get("source"):
-            section["source"] = _shown(pathlib.Path(section["source"]))
+        inputs = [_with_shown_path(load_project(key, path)) for path in getattr(args, key)]
+        section = build_section(inputs[0]) if len(inputs) == 1 else build_combined_section(key, inputs)
         sections.append(section)
         findings[key] = read_findings(args.findings, key)
     credit = openrouter_credit() if args.credit else None

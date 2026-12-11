@@ -65,13 +65,20 @@ def _numbers_table(chart: dict) -> str:
 
 
 def _table_html(head: list, rows: list, verdict_col=None, verdict_extra: str = "") -> str:
+    """A table. ``verdict_col`` is the index of the column that holds verdicts, or a list of such indexes."""
+    if verdict_col is None:
+        verdict_cols: tuple = ()
+    elif isinstance(verdict_col, int):
+        verdict_cols = (verdict_col,)
+    else:
+        verdict_cols = tuple(verdict_col)
     out = ['<div class="table-wrap"><table>', "<thead><tr>"]
     out += [f"<th>{esc(cell)}</th>" for cell in head]
     out.append("</tr></thead><tbody>")
     for row in rows:
         out.append("<tr>")
         for index, cell in enumerate(row):
-            if verdict_col is not None and index == verdict_col:
+            if index in verdict_cols:
                 css = f"verdict {VERDICT_CLASS.get(str(cell), 'v-other')}{verdict_extra}"
                 out.append(f'<td class="{css}">{esc(cell)}</td>')
             else:
@@ -98,12 +105,16 @@ def _block(block: dict, fake: bool) -> str:
         return f'<h3 class="model">{esc(block["text"])}</h3>'
     if kind == "text":
         return f"<p>{esc(block['text'])}</p>"
+    if kind == "list":
+        return (f'<h4>{esc(block["title"])}</h4><ul class="reading">'
+                + "".join(f"<li>{esc(item)}</li>" for item in block["items"]) + "</ul>")
     if kind == "charts":
         cols = " charts-3" if block.get("cols") == 3 else ""
         return f'<div class="charts{cols}">' + "".join(_figure(chart) for chart in block["charts"]) + "</div>"
     if kind == "table":
+        verdict_cols = block.get("verdict_cols") or block.get("verdict_col")
         return (f'<div class="data-table"><p class="caption">{esc(block["caption"])}</p>'
-                + _table_html(block["head"], block["rows"], block.get("verdict_col"), " v-check" if fake else "")
+                + _table_html(block["head"], block["rows"], verdict_cols, " v-check" if fake else "")
                 + "</div>")
     return ""
 

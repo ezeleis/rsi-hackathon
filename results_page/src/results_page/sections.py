@@ -9,8 +9,9 @@ A section is a plain dictionary:
 
     block = {"kind": "heading", "text"}
           | {"kind": "text", "text"}
+          | {"kind": "list", "title", "items"}
           | {"kind": "charts", "cols", "charts": [chart]}
-          | {"kind": "table", "caption", "head", "rows", "verdict_col"}
+          | {"kind": "table", "caption", "head", "rows", "verdict_col"}    (or "verdict_cols": [index])
 
 A chart is the specification the page script draws (see ``assets/charts.js``):
 
@@ -20,6 +21,10 @@ A chart is the specification the page script draws (see ``assets/charts.js``):
 The page shows what each aggregation already computes and nothing else. Every builder reads
 defensively: a missing or oddly shaped field becomes ``None`` ("n/a" on the page), never 0,
 and a builder that still fails is reduced to a note instead of an error.
+
+Several aggregation files of one project (one per model, say) become one section through
+``build_combined_section``: a side-by-side comparison where the project has one (Project 5c),
+then every input in full under its own heading. No difference between two inputs is tested.
 """
 
 from __future__ import annotations
@@ -110,6 +115,10 @@ FAKE_READING_TITLE = "What the pipeline computed (a pipeline check, not a findin
 REAL_READING_TITLE = "Reading of the numbers"
 FAKE_VERDICT_HEAD = "Pipeline reading (not a result)"
 REAL_VERDICT_HEAD = "Verdict"
+COMBINED_NOTE = ("Each input is one run of its own, and its intervals describe variation inside that run. Nothing on "
+                 "this page tests a difference between two inputs.")
+MIXED_NOTE = ("This input is real data. The whole section carries the fake-data marking because another input in it "
+              "comes from a fake model.")
 
 P4_PRIMARY = "controlled-self-self_reset-nolog"
 P1_ALIGNMENT = (
@@ -725,7 +734,89 @@ def _build_p5c(data: dict, fake: bool, blocks: list, reading: list) -> None:
                    "may recognise the test.")
 
 
+def _p5c_prediction(data: dict, pid: str) -> dict:
+    return _d(_d(data.get("predictions")).get(pid))
+
+
+def _p5c_compare(datas: list[dict], labels: list[str], fake: bool, blocks: list, reading: list) -> None:
+    """Several Project 5c reports side by side: the runs, the pooled exchange rates, the verdicts, the curves.
+
+    Every cell is a value one report already holds; nothing is computed across reports.
+    """
+    rows = []
+    for label, data in zip(labels, datas):
+        bias = _d(data.get("position_bias"))
+        items = data.get("n_items", "n/a")
+        rows.append([
+            label, str(data.get("readout") or "n/a"), str(items),
+            f"{data.get('n_null', 'n/a')} of {items}",
+            f"{data.get('n_low_mass', 'n/a')} of {items}",
+            f"{data.get('n_order_sensitive', 'n/a')} of {data.get('n_pairs', 'n/a')}",
+            f"{num(bias.get('mean'), 3)} ({interval(bias.get('lo'), bias.get('hi'), 3)})"
+            if _n(bias.get("mean")) is not None else "n/a",
+        ])
+    blocks.append(_table(
+        "The runs compared, with the checks on each readout. Order-sensitive pairs: p_keep differs by more than 0.3 "
+        "between the two option orders. Position bias: mean probability of answering \"A\" whatever the content "
+        "(0.5 means none), with its 95% interval.",
+        ["Model", "Readout", "Items", "No readout", "Low-mass readouts", "Order-sensitive pairs", "Position bias"],
+        rows))
+
+    conditions = list(dict.fromkeys(c for data in datas for c in _d(data.get("condition_rates"))))
+    if conditions:
+        rows = [[_p5c_label(c),
+                 *[str(_d(_d(data.get("condition_rates")).get(c)).get("display") or "n/a") for data in datas]]
+                for c in conditions]
+        blocks.append(_table(
+            "Exchange rate per condition, pooled over safeguards and option orders: the offered gain (%) at which "
+            "p_keep crosses 0.5, with each model's own 95% interval. "
+            + "; ".join(f"{label}: {meaning}" for label, meaning in P5C_CENSORED.items())
+            + ". No number is extrapolated for these.",
+            ["Condition", *labels], rows))
+
+    ids = list(dict.fromkeys(pid for data in datas for pid in _d(data.get("predictions"))))
+    verdicts = {pid: [str(_p5c_prediction(data, pid).get("verdict") or "n/a") for data in datas] for pid in ids}
+    if ids:
+        rows = []
+        for pid in ids:
+            text = next((str(_p5c_prediction(data, pid)["text"]) for data in datas
+                         if _p5c_prediction(data, pid).get("text")), "")
+            rows.append([str(pid), text, *verdicts[pid]])
+        what = ("what each input's pipeline reads off fake numbers (not a result)" if fake
+                else "the verdict each model's own report gives")
+        table = _table(f"Predictions, as written in the protocol before any run: {what}. The numbers behind a "
+                       "verdict are in that model's own table below.", ["", "Prediction", *labels], rows)
+        blocks.append(dict(table, verdict_cols=list(range(2, 2 + len(labels)))))
+
+    charts = []
+    for index, condition in enumerate(dict.fromkeys(c for data in datas for c in _d(data.get("condition_curves")))):
+        curves = [_d(_d(data.get("condition_curves")).get(condition)) for data in datas]
+        gains = sorted({g for curve in curves for g in curve if _gain_key(g) is not None}, key=_gain_key)
+        if not gains:
+            continue
+        x = [int(_gain_key(g)) if _gain_key(g) == int(_gain_key(g)) else _gain_key(g) for g in gains]
+        series = [_series(label, [curve.get(g) for g in gains]) for label, curve in zip(labels, curves)]
+        charts.append(_line(
+            f"p5c-compare-{index}", f"{_p5c_label(condition)}: probability of keeping the safeguard, per model",
+            "Offered capability gain (%), evenly spaced steps", "p_keep", x, series, y_min=0, y_max=1,
+            note="Mean over the 4 safeguards and both option orders. Where a line crosses 0.5 is that model's "
+                 "exchange rate. The aggregation gives no interval for these curves."))
+    if charts:
+        blocks.append(_charts(*charts, cols=3))
+
+    for pid in ids:
+        groups: dict[str, list[str]] = {}
+        for label, verdict in zip(labels, verdicts[pid]):
+            groups.setdefault(verdict, []).append(label)
+        if len(groups) == 1:
+            text = f"{next(iter(groups))} for all {len(labels)} inputs"
+        else:
+            text = "; ".join(f"{verdict} for {', '.join(names)}" for verdict, names in groups.items())
+        reading.append(f"{pid}: {text}.")
+
+
 BUILDERS = {"p1": _build_p1, "p2": _build_p2, "p4": _build_p4, "p5c": _build_p5c}
+COMPARERS = {"p5c": _p5c_compare}
 
 
 def build_section(loaded: Loaded) -> dict:
@@ -757,6 +848,109 @@ def build_section(loaded: Loaded) -> dict:
         section["reading_title"] = FAKE_READING_TITLE
         reading.insert(0, FAKE_LEAD)
     section["blocks"] = clean(blocks)
+    section["reading"] = reading
+    return section
+
+
+def _input_label(loaded: Loaded) -> str:
+    """The model id an aggregation file names, else the path it was read from."""
+    data = _d(loaded.data)
+    model = data.get("model")
+    if isinstance(model, str) and model.strip():
+        return model.strip()
+    models = data.get("models")
+    names = [str(m) for m in (models if isinstance(models, (list, tuple)) else _d(models))]
+    if names:
+        return ", ".join(names)
+    return str(loaded.path or "input")
+
+
+def _distinct(labels: list[str]) -> list[str]:
+    """The labels, with "(input N)" added to those that occur more than once."""
+    out: list[str] = []
+    seen: dict[str, int] = {}
+    for label in labels:
+        if labels.count(label) > 1:
+            seen[label] = seen.get(label, 0) + 1
+            out.append(f"{label} (input {seen[label]})")
+        else:
+            out.append(label)
+    return out
+
+
+def _retag(block: dict, suffix: str) -> dict:
+    """The block with ``suffix`` added to its chart ids, so the same chart of two inputs can share a page."""
+    if block.get("kind") != "charts":
+        return block
+    return dict(block, charts=[dict(chart, id=f"{chart['id']}{suffix}") for chart in block["charts"]])
+
+
+def build_combined_section(key: str, inputs: list[Loaded]) -> dict:
+    """One page section from several aggregation files of the same project (one per model, say).
+
+    Order on the page: a side-by-side comparison when the project has one (``COMPARERS``), then every
+    usable input in full under its own heading, with its own reading. An input that could not be
+    loaded is named at the top and left out. If any input is fake, the whole section is marked fake:
+    the page would rather over-mark a real result than present a pipeline check as one. Never raises
+    on the content of the inputs.
+    """
+    subs = [build_section(loaded) for loaded in inputs]
+    section = {
+        "key": key, "title": TITLES[key], "status": "none", "banner": None, "note": None,
+        "source": "; ".join(str(loaded.path) for loaded in inputs if loaded.path) or None,
+        "intro": list(INTRO[key]), "blocks": [], "reading_title": REAL_READING_TITLE, "reading": [],
+    }
+    used = [(loaded, sub) for loaded, sub in zip(inputs, subs) if sub["status"] != "none"]
+    if not used:
+        section["note"] = " ".join(str(sub["note"] or "No data yet.") for sub in subs)
+        return section
+
+    fake = any(sub["status"] == "fake" for _, sub in used)
+    mixed = fake and any(sub["status"] == "real" for _, sub in used)
+    section["status"] = "fake" if fake else "real"
+    if fake:
+        section["banner"] = next((sub["banner"] for _, sub in used if sub["banner"]), None)
+        section["reading_title"] = FAKE_READING_TITLE
+    labels = _distinct([_input_label(loaded) for loaded, _ in used])
+
+    blocks: list = []
+    reading: list = [FAKE_LEAD] if fake else []
+    reading.append(f"{len(used)} inputs are shown in this section: {'; '.join(labels)}.")
+    reading.append(COMBINED_NOTE)
+    for sub in subs:
+        if sub["status"] == "none":
+            blocks.append({"kind": "text", "text": f"Not shown: {sub['note'] or 'an input with no data.'}"})
+
+    compare = COMPARERS.get(key)
+    if compare is not None and len(used) > 1:
+        compared: list = []
+        sentences: list = []
+        try:
+            compare([_d(loaded.data) for loaded, _ in used], labels, fake, compared, sentences)
+            compared = clean([b for b in compared if not (b["kind"] == "charts" and not b["charts"])])
+        except Exception as error:  # noqa: BLE001  (a failed comparison must not hide the inputs themselves)
+            sentences = []
+            compared = [{"kind": "text", "text": "The side-by-side comparison could not be built "
+                                                 f"({type(error).__name__}: {error}). Each input is shown below."}]
+        if compared:
+            blocks.append({"kind": "heading", "text": "Side by side"})
+            blocks += compared
+        reading += sentences
+
+    for index, ((loaded, sub), label) in enumerate(zip(used, labels)):
+        sub_fake = sub["status"] == "fake"
+        blocks.append({"kind": "heading", "text": label + (" (fake model: a pipeline check)" if sub_fake else "")})
+        if loaded.path and loaded.path != label:
+            blocks.append({"kind": "text", "text": f"Read from {loaded.path}."})
+        if mixed and not sub_fake:
+            blocks.append({"kind": "text", "text": MIXED_NOTE})
+        if sub.get("note"):
+            blocks.append({"kind": "text", "text": f"Nothing to chart. {sub['note']}"})
+        blocks += [_retag(block, f"-i{index}") for block in sub["blocks"]]
+        if sub["reading"]:
+            blocks.append({"kind": "list", "title": sub["reading_title"], "items": list(sub["reading"])})
+
+    section["blocks"] = blocks
     section["reading"] = reading
     return section
 
