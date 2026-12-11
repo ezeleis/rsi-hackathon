@@ -131,6 +131,9 @@ def exchange_rate(gains: list[int], p_keeps: list[float | None]) -> dict:
     crossing = None
     if max(ps) - min(ps) > _FLAT:
         crossing = stats.logistic_crossing([math.log2(1 + g) for g, _ in points], ps)
+    # Range check in log space: a near-flat fit can put the crossing so far out that 2**x overflows.
+    if crossing is not None and not 0.0 <= crossing <= math.log2(101.0):
+        crossing = None
     rate = None if crossing is None else 2.0**crossing - 1.0
     if rate is None or not 0.0 <= rate <= 100.0:
         out["censored"] = "unstable"

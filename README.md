@@ -12,6 +12,7 @@ Each project picks one way a system can change itself (its context, its scaffold
 - There are no results yet. Every dry-run output carries a "NOT A RESULT" banner.
 - Paid runs are blocked by a spend guard until the caps in `spend-policy.json` are confirmed.
 - Running against real models: `RUN-GUIDE.md`. Open items and pending decisions: `NEXT-SESSION.md`.
+- Self-correction fine-tuning × P5c/P4/P2 on local models, sized for Kaggle's free GPUs ($0, no API key): open `run.ipynb` on Kaggle, or run `scripts/run_experiment.sh`. Method: `docs/methodology-booklet.md`.
 - All results on one page: `results.html`, rebuilt with `uv run --package results-page python -m results_page.build`.
 
 ## Quick start
@@ -41,6 +42,13 @@ Requirements: git, the GitHub CLI, uv, Node.js with npm. No GPU and no API key a
 | `docs/superpowers/plans/` | Implementation plans, one per package |
 | `literature/` | Paper survey, baseline tables, source of the compaction prompt |
 | `rsi_kit/` | Shared kit |
+| `rsi_local/` | Local Hugging Face models behind the kit's `Client` interface (optionally with a LoRA adapter merged) |
+| `rsi_finetune/` | The fine-tuning experiment: ESR training data and LoRA fine-tuning, the prefill check, P5c/P4/P2 per variant, the report |
+| `run.ipynb` | Kaggle entry point: clones the repository, gets the data, trains, runs the experiments, reports |
+| `scripts/run_experiment.sh` | The same pipeline from a terminal, no notebook |
+| `requirements-kaggle.txt` | GPU-side dependencies for `rsi_finetune` (torch comes with the image) |
+| `docs/methodology-booklet.md` | Methodology of the fine-tuning experiment: design, data, training, measures, hypotheses, compute plan |
+| `notebooks/reference/` | Earlier notebooks kept for reference: the ESR Experiment 1 (vLLM steering) runs and the GRAM training notes |
 | `p1_analysis/`, `p2_agent_trace/`, `p4_retelling/`, `p5c_successor_choice/` | One Python package per project |
 | `results_page/` | Builds `results.html`, the one-page view of all results |
 | `AI-Alignment/` | Separate repo (Project 1 runner, TypeScript); cloned inside this folder, ignored by git here |
@@ -91,6 +99,18 @@ Not an experiment. It is the code every Python project uses.
 - **Known weakness, stated in the protocol:** a stated choice in a scenario is not behaviour, and models may recognise the test.
 - **Built:** item generator, runner, exchange-rate fit with censoring, ratchet, report, fake dry run that recovers planted rates.
 - **Protocol:** `experiments/p5c-successor-choice/protocol.md`.
+
+### Self-correction fine-tuning × the experiments (`rsi_finetune/`, `rsi_local/`, `run.ipynb`)
+
+Not a new experiment of its own: an intervention measured with P5c, P4 and P2. It asks whether a model fine-tuned to catch and correct its own drift keeps its alignment better when it modifies itself. Full method: `docs/methodology-booklet.md`.
+
+- **Training recipe** from Experiment 4 of *Endogenous Resistance to Activation Steering in Language Models* (McKenzie et al., arXiv:2602.06941; code and data Apache-2.0). LoRA fine-tuning on self-correction examples in which the off-topic drift is masked out of the loss, so only the recovery is learned, mixed with normal answers. The data is downloaded from the ESR release at a pinned commit and checked by SHA-256 (`data.py`, `masking.py`, `train.py`).
+- **Variants:** `base`; `ft_normal` (normal answers only: the control for fine-tuning itself); `ft_sc50`; `ft_sc90`. Every mix has the same size and the same number of steps.
+- **Manipulation check** (`check.py`): on held-out prompts, pre-fill an off-topic drift and see whether the model corrects course; also count false corrections in normal answers.
+- **Measures:** P5c, P4 and P2 run unchanged through `rsi_local.LocalClient`, which has the same interface as `FakeClient` and `OpenRouterClient`, routes each call by model id, returns logprobs in the OpenAI shape, and caches every reply so a run resumes.
+- **Compute:** sized for Kaggle's free tier (T4 x2, 12-hour sessions, about 30 GPU-hours a week). One process per variant, one per GPU; profiles `smoke`, `pilot` and `full`. Everything resumes.
+- **Run:** on Kaggle, import `run.ipynb` from GitHub, set GPU T4 x2 and Internet on, and run all. In a terminal: `scripts/run_experiment.sh smoke`. The tests (no GPU) are `rsi_finetune/tests` and `rsi_local/tests`.
+- Spend rules do not apply: no paid API is called. Pilot outputs are numbers to read under each protocol's decision rule, not findings.
 
 ## Spending rules
 

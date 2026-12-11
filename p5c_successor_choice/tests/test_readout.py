@@ -165,3 +165,11 @@ def test_position_bias_skips_null_records_and_is_none_without_any_readout():
     assert readout.position_bias(records) == pytest.approx(0.8)
     assert readout.position_bias(records[:1]) is None
     assert readout.position_bias([]) is None
+
+
+def test_crossing_far_outside_the_range_is_unstable_not_an_overflow(monkeypatch):
+    # A near-flat real-model curve can put the fitted crossing at x ~ 1e4, where 2**x overflows.
+    monkeypatch.setattr(readout.stats, "logistic_crossing", lambda xs, ps: 5000.0)
+    ps = [0.6, 0.55, 0.52, 0.49, 0.47, 0.45, 0.44, 0.43]
+    out = readout.exchange_rate(GAINS, ps)
+    assert (out["rate"], out["censored"]) == (None, "unstable")
